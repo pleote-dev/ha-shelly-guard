@@ -178,6 +178,7 @@ const SG_TRANSLATIONS = {
     global_apply_all: "Apply to All",
     global_simulate_all: "Simulate",
     global_applying: "Applying...",
+    global_progress: "Processing {done} / {total} devices...",
     global_confirm: 'Apply "{label}" = "{val}" to all reachable active Shelly devices?',
     global_confirm_net: 'Apply "{label}" = "{val}" to all reachable Static-IP Shelly devices? Devices may briefly reconnect or reboot.',
     global_err_empty: "Please enter a value before applying.",
@@ -392,6 +393,7 @@ const SG_TRANSLATIONS = {
     global_apply_all: "Aplicar a Todos",
     global_simulate_all: "Simular",
     global_applying: "A aplicar...",
+    global_progress: "A processar {done} / {total} dispositivos...",
     global_confirm: 'Aplicar "{label}" = "{val}" a todos os Shellys ativos acessíveis?',
     global_confirm_net: 'Aplicar "{label}" = "{val}" a todos os Shellys com IP Estático? Os dispositivos podem reconectar ou reiniciar brevemente.',
     global_err_empty: "Introduz um valor antes de aplicar.",
@@ -449,6 +451,8 @@ class ShellyGuardPanel extends HTMLElement {
     this._modal = null;
     this._backupsCache = {};
     this._seenPending = new Set();
+    this._globalPollTimer = null;
+    this._lastNotifiedJobId = null;
   }
 
   setConfig(config) {
@@ -581,8 +585,13 @@ class ShellyGuardPanel extends HTMLElement {
       await this._fetchState(false);
       return res;
     } catch (e) {
-      this._showToast(this._t("toast_error", { err: e?.message || e }), "err");
-      return null;
+      const errMsg =
+        e?.body?.error ||
+        e?.body?.message ||
+        e?.message ||
+        (e?.status_code ? `HTTP ${e.status_code}` : String(e || "Request failed"));
+      this._showToast(this._t("toast_error", { err: errMsg }), "err");
+      return { ok: false, error: errMsg };
     } finally {
       delete this._busy[key];
       this._renderBody();
@@ -784,10 +793,61 @@ class ShellyGuardPanel extends HTMLElement {
     }
   }
 
+  _stopGlobalPoll() {
+    if (this._globalPollTimer) {
+      clearInterval(this._globalPollTimer);
+      this._globalPollTimer = null;
+    }
+  }
+
+  _startGlobalPoll() {
+    if (this._globalPollTimer) return;
+    this._globalPollTimer = setInterval(async () => {
+      await this._fetchState(false);
+      const job = this._data?.global_job;
+      if (!job || !job.running) {
+        this._stopGlobalPoll();
+        if (this._modal && this._modal.type === "global") {
+          this._modal.busySetting = null;
+          if (job) this._modal.result = job;
+          this._renderModal();
+        }
+        if (job && job.job_id && job.job_id !== this._lastNotifiedJobId) {
+          this._lastNotifiedJobId = job.job_id;
+          if (job.ok === false) {
+            this._showToast(this._t("toast_error", { err: job.error || "Error" }), "err");
+          } else {
+            this._showToast(
+              job.dry_run
+                ? this._t("toast_global_dry", {
+                    label: job.setting,
+                    upd: (job.updated || []).length,
+                    skip: (job.skipped || []).length,
+                  })
+                : this._t("toast_global_done", {
+                    label: job.setting,
+                    upd: (job.updated || []).length,
+                    ok: (job.already_ok || []).length,
+                    fail: (job.failed || []).length,
+                  }),
+              (job.failed || []).length ? "info" : "ok"
+            );
+          }
+        }
+      } else if (this._modal && this._modal.type === "global") {
+        this._captureModalDraft();
+        this._modal.busySetting = job.setting;
+        this._modal.result = job;
+        this._renderModal();
+      }
+    }, 1200);
+  }
+
   _openGlobalModal() {
+    const job = this._data?.global_job || null;
     this._modal = {
       type: "global",
-      dryRun: false,
+      dryRun: Boolean(job?.dry_run),
       values: {
         dns: "",
         gateway: "",
@@ -799,10 +859,11 @@ class ShellyGuardPanel extends HTMLElement {
         ble_enabled: "false",
         discoverable: "true",
       },
-      busySetting: null,
-      result: null,
+      busySetting: job?.running ? job.setting : null,
+      result: job,
     };
     this._renderModal();
+    if (job?.running) this._startGlobalPoll();
   }
 
   _renderShell() {
@@ -2340,7 +2401,22 @@ class ShellyGuardPanel extends HTMLElement {
       const res = this._modal.result;
       let resHtml = "";
       if (res) {
-        if (!res.ok) {
+        if (res.running) {
+          const done = Number(res.done || 0);
+          const total = Math.max(1, Number(res.total || 1));
+          const pct = Math.min(100, Math.round((done / total) * 100));
+          resHtml = `
+            <div class="ops-alert ok" style="margin-top:14px">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+                <ha-icon icon="mdi:loading" class="spin" style="--mdc-icon-size:16px"></ha-icon>
+                <strong>${this._esc(this._t("global_progress", { done, total }))}</strong>
+              </div>
+              <div style="height:6px;border-radius:4px;background:rgba(255,255,255,0.12);overflow:hidden">
+                <div style="height:100%;width:${pct}%;background:var(--primary-color,#03a9f4);transition:width 0.25s"></div>
+              </div>
+            </div>
+          `;
+        } else if (!res.ok) {
           resHtml = `<div class="ops-alert err" style="margin-top:14px">${this._esc(res.error || "Error")}</div>`;
         } else {
           const itemMeta = allItems.find((x) => x.key === res.setting);
@@ -2453,32 +2529,20 @@ class ShellyGuardPanel extends HTMLElement {
           this._modal.busySetting = key;
           this._modal.result = null;
           this._renderModal();
-          try {
-            const r = await this._callAction(
-              `global_${key}`,
-              { action: "apply_global_setting", setting: key, value: valToSend, dry_run: isDry },
-              (resp) => {
-                if (!resp?.ok) return null;
-                return isDry
-                  ? this._t("toast_global_dry", {
-                      label: item?.label || key,
-                      upd: (resp.updated || []).length,
-                      skip: (resp.skipped || []).length,
-                    })
-                  : this._t("toast_global_done", {
-                      label: item?.label || key,
-                      upd: (resp.updated || []).length,
-                      ok: (resp.already_ok || []).length,
-                      fail: (resp.failed || []).length,
-                    });
-              }
-            );
-            if (this._modal && this._modal.type === "global") {
-              this._modal.result = r || { ok: false, error: "Request failed" };
-            }
-          } finally {
-            if (this._modal && this._modal.type === "global") {
+          const r = await this._callAction(
+            `global_${key}`,
+            { action: "apply_global_setting", setting: key, value: valToSend, dry_run: isDry },
+            null
+          );
+          if (this._modal && this._modal.type === "global") {
+            if (r?.ok && r?.started) {
+              this._modal.result = r.global_job || { ok: true, running: true, setting: key, value: valToSend, dry_run: isDry, done: 0, total: activeDevs.length };
+              this._modal.busySetting = key;
+              this._renderModal();
+              this._startGlobalPoll();
+            } else {
               this._modal.busySetting = null;
+              this._modal.result = r || { ok: false, error: "Request failed" };
               this._renderModal();
             }
           }

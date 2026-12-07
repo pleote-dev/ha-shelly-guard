@@ -151,12 +151,16 @@ class ShellyGuardActionView(HomeAssistantView):
             )
             return self.json(res)
         if act == "apply_global_setting":
-            res = await manager.async_apply_global_setting(
-                setting=str(body.get("setting") or ""),
-                value=body.get("value"),
-                dry_run=bool(body.get("dry_run", False)),
-            )
-            return self.json(res)
+            try:
+                res = await manager.async_start_global_setting(
+                    setting=str(body.get("setting") or ""),
+                    value=body.get("value"),
+                    dry_run=bool(body.get("dry_run", False)),
+                )
+                return self.json(res)
+            except Exception as err:
+                _LOGGER.exception("[shelly_guard] apply_global_setting API error")
+                return self.json({"ok": False, "error": f"{type(err).__name__}: {err}"}, status_code=500)
         return self.json({"ok": False, "error": f"unknown action '{act}'"}, status_code=400)
 
 

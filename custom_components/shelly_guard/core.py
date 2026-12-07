@@ -1248,6 +1248,32 @@ def extract_global_settings(payload: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def fetch_device_config(
+    dev: dict[str, Any],
+    default_user: str = "admin",
+    default_pass: str = "",
+    timeout: int = 4,
+) -> dict[str, Any]:
+    """Fast single-request config fetch (Gen1 /settings or Gen2+ Shelly.GetConfig)."""
+    host, gen = dev_addr(dev), int(dev["gen"])
+    u = dev.get("user") or default_user
+    p = dev.get("password") or default_pass
+    if gen == 1:
+        settings = gen1_get(host, "/settings", timeout=timeout, user=u, password=p)
+        cfg: dict[str, Any] = {"settings": settings}
+    else:
+        conf = rpc(host, "Shelly.GetConfig", timeout=timeout, user=u, password=p)
+        cfg = {"config": conf}
+    return {
+        "mac": dev["mac"],
+        "gen": gen,
+        "name": dev["name"],
+        "host": dev["host"],
+        "port": int(dev.get("port") or 80),
+        "config": cfg,
+    }
+
+
 def apply_global_setting_device(
     dev: dict[str, Any],
     current: dict[str, Any],
