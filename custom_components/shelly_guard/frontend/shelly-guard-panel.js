@@ -6,6 +6,8 @@ const SG_TRANSLATIONS = {
     last_check: "Last check: {ts}",
     last_device: "Last device: {dev}",
     last_dev_backup: "Last backup: {dev}",
+    btn_global: "Global Settings",
+    btn_global_title: "Apply global settings (DNS, Gateway, anti-reset, NTP, etc.) to all devices",
     btn_reload: "Reload",
     btn_reload_title: "Reload Shelly Guard integration",
     btn_backup: "Backup All",
@@ -168,6 +170,48 @@ const SG_TRANSLATIONS = {
     btn_restore_replace: "Restore Backup & Replace",
     confirm_replace: 'Restore the backup of "{old}" onto "{new}" and archive "{old}" as replaced?',
     cfg_static: "Static",
+    global_title: "Global Settings",
+    global_sub: "Apply common parameters to all reachable active Shellys. Each setting has its own Apply button and updates device backups automatically.",
+    global_dry_run: "Simulate only (Dry Run — preview changes without modifying devices)",
+    global_sec_net: "Network (Static IP devices only — DHCP devices are safely skipped)",
+    global_sec_sys: "Protection & System (All devices)",
+    global_apply_all: "Apply to All",
+    global_simulate_all: "Simulate",
+    global_applying: "Applying...",
+    global_confirm: 'Apply "{label}" = "{val}" to all reachable active Shelly devices?',
+    global_confirm_net: 'Apply "{label}" = "{val}" to all reachable Static-IP Shelly devices? Devices may briefly reconnect or reboot.',
+    global_err_empty: "Please enter a value before applying.",
+    global_lbl_dns: "DNS Server",
+    global_desc_dns: "Primary DNS (nameserver) for Static-IP Shellys (Gen1 & Gen2+).",
+    global_ph_ip: "e.g. 192.168.1.1",
+    global_lbl_gateway: "Gateway",
+    global_desc_gateway: "Default gateway IP for Static-IP Shellys (Gen1 & Gen2+).",
+    global_lbl_reset: "Switch Factory Reset Lock",
+    global_desc_reset: "Prevents accidental factory reset from rapid switch toggling (hardening).",
+    global_lbl_sntp: "SNTP / NTP Server",
+    global_desc_sntp: "Time server used by devices for schedules and timestamps.",
+    global_ph_sntp: "e.g. time.google.com",
+    global_lbl_tz: "Timezone",
+    global_desc_tz: "IANA timezone for device clocks and local schedules.",
+    global_ph_tz: "e.g. Europe/Lisbon",
+    global_lbl_eco: "Eco Mode",
+    global_desc_eco: "Reduces power consumption and device heat.",
+    global_lbl_cloud: "Shelly Cloud",
+    global_desc_cloud: "Enable or disable connection to Shelly Cloud.",
+    global_lbl_ble: "Bluetooth (BLE · Gen2+)",
+    global_desc_ble: "Enable or disable Bluetooth radio on Gen2/3/4 devices (skips Gen1).",
+    global_lbl_disc: "Local Discovery (mDNS)",
+    global_desc_disc: "Allow local mDNS/ZeroConf discovery on the network.",
+    global_opt_protected: "Protected (Reset disabled)",
+    global_opt_unprotected: "Allow reset from switch",
+    global_opt_enabled: "Enabled",
+    global_opt_disabled: "Disabled",
+    global_cur_none: "No data yet (run Full Check)",
+    global_cur_dhcp: "{n}× DHCP",
+    global_res_dry: "Simulation for {label} = {val}: {upd} would update · {ok} already ok · {skip} skipped · {fail} offline/error",
+    global_res_done: "Applied {label} = {val}: {upd} updated · {ok} already ok · {skip} skipped · {fail} offline/error",
+    toast_global_done: "{label}: {upd} updated, {ok} already ok, {fail} errors",
+    toast_global_dry: "Simulation ({label}): {upd} would update, {skip} skipped",
   },
   pt: {
     loading: "A carregar estado...",
@@ -176,6 +220,8 @@ const SG_TRANSLATIONS = {
     last_check: "Último check: {ts}",
     last_device: "Último check ind.: {dev}",
     last_dev_backup: "Último backup ind.: {dev}",
+    btn_global: "Config. Globais",
+    btn_global_title: "Alterar configurações globais (DNS, Gateway, anti-reset, NTP, etc.) para todos os dispositivos",
     btn_reload: "Reload",
     btn_reload_title: "Recarregar integração Shelly Guard",
     btn_backup: "Backup All",
@@ -338,6 +384,48 @@ const SG_TRANSLATIONS = {
     btn_restore_replace: "Restaurar Backup & Substituir",
     confirm_replace: 'Restaurar o backup de "{old}" no novo Shelly "{new}" e arquivar "{old}" como substituído?',
     cfg_static: "Estático",
+    global_title: "Configurações Globais",
+    global_sub: "Altera parâmetros comuns em todos os Shellys ativos acessíveis. Cada opção tem o seu botão para aplicar a todos e atualiza os backups automaticamente.",
+    global_dry_run: "Apenas simular (Dry Run — pré-visualizar sem alterar os dispositivos)",
+    global_sec_net: "Rede (Apenas dispositivos com IP Estático — DHCP é ignorado em segurança)",
+    global_sec_sys: "Proteção & Sistema (Todos os dispositivos)",
+    global_apply_all: "Aplicar a Todos",
+    global_simulate_all: "Simular",
+    global_applying: "A aplicar...",
+    global_confirm: 'Aplicar "{label}" = "{val}" a todos os Shellys ativos acessíveis?',
+    global_confirm_net: 'Aplicar "{label}" = "{val}" a todos os Shellys com IP Estático? Os dispositivos podem reconectar ou reiniciar brevemente.',
+    global_err_empty: "Introduz um valor antes de aplicar.",
+    global_lbl_dns: "Servidor DNS",
+    global_desc_dns: "DNS primário (nameserver) nos Shellys com IP estático (Gen1 e Gen2+).",
+    global_ph_ip: "ex.: 192.168.1.1",
+    global_lbl_gateway: "Gateway",
+    global_desc_gateway: "Gateway predefinido nos Shellys com IP estático (Gen1 e Gen2+).",
+    global_lbl_reset: "Proteção contra Reset por Interruptor",
+    global_desc_reset: "Impede o reset de fábrica acidental ao ligar/desligar o interruptor várias vezes.",
+    global_lbl_sntp: "Servidor SNTP / NTP",
+    global_desc_sntp: "Servidor de hora usado pelos Shellys para agendamentos e relógio.",
+    global_ph_sntp: "ex.: time.google.com",
+    global_lbl_tz: "Fuso Horário (Timezone)",
+    global_desc_tz: "Timezone IANA para o relógio e agendamentos locais.",
+    global_ph_tz: "ex.: Europe/Lisbon",
+    global_lbl_eco: "Modo Eco",
+    global_desc_eco: "Reduz o consumo energético e o aquecimento dos dispositivos.",
+    global_lbl_cloud: "Shelly Cloud",
+    global_desc_cloud: "Ativa ou desativa a ligação à Shelly Cloud.",
+    global_lbl_ble: "Bluetooth (BLE · Gen2+)",
+    global_desc_ble: "Ativa ou desativa o rádio Bluetooth em dispositivos Gen2/3/4 (ignora Gen1).",
+    global_lbl_disc: "Descoberta Local (mDNS)",
+    global_desc_disc: "Permite a descoberta local mDNS/ZeroConf na rede.",
+    global_opt_protected: "Protegido (Reset desativado)",
+    global_opt_unprotected: "Permitir reset por interruptor",
+    global_opt_enabled: "Ativado",
+    global_opt_disabled: "Desativado",
+    global_cur_none: "Sem dados ainda (executa Check Completo)",
+    global_cur_dhcp: "{n}× DHCP",
+    global_res_dry: "Simulação de {label} = {val}: {upd} a atualizar · {ok} já conformes · {skip} ignorados · {fail} offline/erro",
+    global_res_done: "Aplicado {label} = {val}: {upd} atualizados · {ok} já conformes · {skip} ignorados · {fail} offline/erro",
+    toast_global_done: "{label}: {upd} atualizados, {ok} já conformes, {fail} erros",
+    toast_global_dry: "Simulação ({label}): {upd} a atualizar, {skip} ignorados",
   },
 };
 
@@ -685,7 +773,36 @@ class ShellyGuardPanel extends HTMLElement {
       }
       const oldSel = bg.querySelector("#r-old-mac");
       if (oldSel) this._modal.oldMac = oldSel.value;
+    } else if (this._modal.type === "global") {
+      const dry = bg.querySelector("#gs-dry-run");
+      if (dry) this._modal.dryRun = Boolean(dry.checked);
+      const vals = { ...(this._modal.values || {}) };
+      bg.querySelectorAll("[data-gs-input]").forEach((el) => {
+        vals[el.dataset.gsInput] = el.value;
+      });
+      this._modal.values = vals;
     }
+  }
+
+  _openGlobalModal() {
+    this._modal = {
+      type: "global",
+      dryRun: false,
+      values: {
+        dns: "",
+        gateway: "",
+        disable_switch_reset: "true",
+        sntp_server: "",
+        timezone: "",
+        eco_mode: "false",
+        cloud_enabled: "false",
+        ble_enabled: "false",
+        discoverable: "true",
+      },
+      busySetting: null,
+      result: null,
+    };
+    this._renderModal();
   }
 
   _renderShell() {
@@ -919,6 +1036,38 @@ class ShellyGuardPanel extends HTMLElement {
         @media (max-width: 480px) { .field-row { grid-template-columns: 1fr; } }
         .modal-section { border-top: 1px solid var(--divider-color, rgba(255,255,255,0.1)); margin-top: 15px; padding-top: 14px; }
         .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+        .modal.wide { max-width: 760px; }
+        .gs-dry-bar {
+          display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px;
+          background: rgba(3,169,244,0.08); border: 1px solid rgba(3,169,244,0.22);
+          font-size: 0.82rem; margin-bottom: 14px; cursor: pointer; user-select: none;
+        }
+        .gs-dry-bar input { accent-color: var(--primary-color, #03a9f4); width: 16px; height: 16px; margin: 0; }
+        .gs-list { display: flex; flex-direction: column; gap: 10px; }
+        .gs-row {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+          padding: 11px 12px; border-radius: 10px;
+          background: rgba(255,255,255,0.03); border: 1px solid var(--divider-color, rgba(255,255,255,0.09));
+        }
+        .gs-info { flex: 1 1 250px; min-width: 210px; }
+        .gs-lbl { font-weight: 600; font-size: 0.88rem; color: var(--primary-text-color, #fff); }
+        .gs-desc { font-size: 0.77rem; color: var(--secondary-text-color, #9e9e9e); margin-top: 2px; }
+        .gs-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+        .gs-pill {
+          display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+          font-size: 0.72rem; background: rgba(255,255,255,0.07); color: var(--secondary-text-color, #ccc);
+          border: 1px solid rgba(255,255,255,0.1);
+        }
+        .gs-pill.pick { cursor: pointer; }
+        .gs-pill.pick:hover { border-color: var(--primary-color, #03a9f4); color: var(--primary-text-color, #fff); }
+        .gs-ctrl { display: flex; align-items: center; gap: 8px; flex: 0 1 320px; }
+        .gs-ctrl input, .gs-ctrl select {
+          flex: 1 1 150px; min-width: 140px; padding: 7px 10px; border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(255,255,255,0.16));
+          background: var(--primary-background-color, #111); color: var(--primary-text-color, #fff);
+          font-size: 0.84rem;
+        }
+        .gs-ctrl .btn { white-space: nowrap; }
 
         .toast {
           position: fixed; bottom: 20px; right: 20px; z-index: 1100;
@@ -943,6 +1092,9 @@ class ShellyGuardPanel extends HTMLElement {
             </div>
           </div>
           <div class="header-actions">
+            <button class="btn" id="btn-global" title="${this._esc(this._t("btn_global_title"))}">
+              <ha-icon icon="mdi:tune-variant"></ha-icon> ${this._esc(this._t("btn_global"))}
+            </button>
             <button class="btn" id="btn-reload" title="${this._esc(this._t("btn_reload_title"))}">
               <ha-icon icon="mdi:reload"></ha-icon> ${this._esc(this._t("btn_reload"))}
             </button>
@@ -977,6 +1129,7 @@ class ShellyGuardPanel extends HTMLElement {
       menuBtn.narrow = this._narrow;
     }
 
+    this.shadowRoot.getElementById("btn-global").addEventListener("click", () => this._openGlobalModal());
     this.shadowRoot.getElementById("btn-reload").addEventListener("click", () =>
       this._call("reload", "shelly_guard", "reload", {}, this._t("toast_reloaded"))
     );
@@ -992,6 +1145,7 @@ class ShellyGuardPanel extends HTMLElement {
     });
     this.shadowRoot.getElementById("sg-modal-bg").addEventListener("click", (e) => {
       if (e.target.id === "sg-modal-bg") {
+        if (this._modal?.busySetting) return;
         this._modal = null;
         this._renderModal();
       }
@@ -2023,6 +2177,312 @@ class ShellyGuardPanel extends HTMLElement {
             this._renderModal();
           }
         }
+      });
+    } else if (this._modal.type === "global") {
+      const activeDevs = devs.filter((x) => x.lifecycle !== "faulty" && x.lifecycle !== "replaced");
+      const vals = this._modal.values || {};
+      const dryRun = Boolean(this._modal.dryRun);
+      const busyKey = this._modal.busySetting;
+
+      const pillsFor = (key, kind) => {
+        const counts = new Map();
+        let dhcpCount = 0;
+        for (const d of activeDevs) {
+          const gs = d.global_settings || {};
+          if (key === "dns" || key === "gateway") {
+            if (gs.ipv4_mode && gs.ipv4_mode !== "static") {
+              dhcpCount += 1;
+              continue;
+            }
+            if (gs.ipv4_mode === "static") {
+              const v = (gs[key] || "").trim() || "—";
+              counts.set(v, (counts.get(v) || 0) + 1);
+            }
+          } else if (kind === "bool") {
+            const v = gs[key];
+            if (v === true || v === false) {
+              const k = v ? "true" : "false";
+              counts.set(k, (counts.get(k) || 0) + 1);
+            }
+          } else {
+            const v = (gs[key] || "").trim();
+            if (v) counts.set(v, (counts.get(v) || 0) + 1);
+          }
+        }
+        const pills = [];
+        const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+        for (const [val, cnt] of sorted) {
+          if (kind === "bool") {
+            const lbl =
+              key === "disable_switch_reset"
+                ? val === "true"
+                  ? this._t("hardened_short_ok")
+                  : this._t("hardened_short_warn")
+                : val === "true"
+                ? this._t("global_opt_enabled")
+                : this._t("global_opt_disabled");
+            pills.push(`<span class="gs-pill">${cnt}× ${this._esc(lbl)}</span>`);
+          } else if (val !== "—") {
+            pills.push(
+              `<span class="gs-pill pick" data-gs-pick="${this._esc(key)}" data-gs-val="${this._esc(val)}" title="Click to fill">${cnt}× ${this._esc(val)}</span>`
+            );
+          } else {
+            pills.push(`<span class="gs-pill">${cnt}× —</span>`);
+          }
+        }
+        if (dhcpCount > 0) {
+          pills.push(`<span class="gs-pill">${this._esc(this._t("global_cur_dhcp", { n: dhcpCount }))}</span>`);
+        }
+        if (!pills.length) {
+          pills.push(`<span class="gs-pill">${this._esc(this._t("global_cur_none"))}</span>`);
+        }
+        return `<div class="gs-pills">${pills.join("")}</div>`;
+      };
+
+      const netItems = [
+        { key: "dns", kind: "text", label: this._t("global_lbl_dns"), desc: this._t("global_desc_dns"), ph: this._t("global_ph_ip") },
+        { key: "gateway", kind: "text", label: this._t("global_lbl_gateway"), desc: this._t("global_desc_gateway"), ph: this._t("global_ph_ip") },
+      ];
+      const sysItems = [
+        {
+          key: "disable_switch_reset",
+          kind: "bool",
+          label: this._t("global_lbl_reset"),
+          desc: this._t("global_desc_reset"),
+          opts: [
+            ["true", this._t("global_opt_protected")],
+            ["false", this._t("global_opt_unprotected")],
+          ],
+        },
+        { key: "sntp_server", kind: "text", label: this._t("global_lbl_sntp"), desc: this._t("global_desc_sntp"), ph: this._t("global_ph_sntp") },
+        { key: "timezone", kind: "text", label: this._t("global_lbl_tz"), desc: this._t("global_desc_tz"), ph: this._t("global_ph_tz") },
+        {
+          key: "eco_mode",
+          kind: "bool",
+          label: this._t("global_lbl_eco"),
+          desc: this._t("global_desc_eco"),
+          opts: [
+            ["true", this._t("global_opt_enabled")],
+            ["false", this._t("global_opt_disabled")],
+          ],
+        },
+        {
+          key: "cloud_enabled",
+          kind: "bool",
+          label: this._t("global_lbl_cloud"),
+          desc: this._t("global_desc_cloud"),
+          opts: [
+            ["true", this._t("global_opt_enabled")],
+            ["false", this._t("global_opt_disabled")],
+          ],
+        },
+        {
+          key: "ble_enabled",
+          kind: "bool",
+          label: this._t("global_lbl_ble"),
+          desc: this._t("global_desc_ble"),
+          opts: [
+            ["true", this._t("global_opt_enabled")],
+            ["false", this._t("global_opt_disabled")],
+          ],
+        },
+        {
+          key: "discoverable",
+          kind: "bool",
+          label: this._t("global_lbl_disc"),
+          desc: this._t("global_desc_disc"),
+          opts: [
+            ["true", this._t("global_opt_enabled")],
+            ["false", this._t("global_opt_disabled")],
+          ],
+        },
+      ];
+
+      const allItems = [...netItems, ...sysItems];
+      const rowHtml = (item) => {
+        const isBusy = busyKey === item.key;
+        const anyBusy = Boolean(busyKey);
+        const curInputVal = vals[item.key] ?? "";
+        const ctrl =
+          item.kind === "bool"
+            ? `<select data-gs-input="${this._esc(item.key)}" ${anyBusy ? "disabled" : ""}>
+                ${item.opts
+                  .map(
+                    ([ov, ol]) =>
+                      `<option value="${this._esc(ov)}" ${String(curInputVal) === ov ? "selected" : ""}>${this._esc(ol)}</option>`
+                  )
+                  .join("")}
+              </select>`
+            : `<input type="text" data-gs-input="${this._esc(item.key)}" value="${this._esc(curInputVal)}" placeholder="${this._esc(item.ph || "")}" ${anyBusy ? "disabled" : ""} />`;
+        const btnTxt = isBusy
+          ? this._t("global_applying")
+          : dryRun
+          ? this._t("global_simulate_all")
+          : this._t("global_apply_all");
+        return `
+          <div class="gs-row">
+            <div class="gs-info">
+              <div class="gs-lbl">${this._esc(item.label)}</div>
+              <div class="gs-desc">${this._esc(item.desc)}</div>
+              ${pillsFor(item.key, item.kind)}
+            </div>
+            <div class="gs-ctrl">
+              ${ctrl}
+              <button class="btn sm ${dryRun ? "" : "primary"}" data-gs-apply="${this._esc(item.key)}" ${anyBusy ? "disabled" : ""}>
+                <ha-icon icon="${isBusy ? "mdi:loading" : dryRun ? "mdi:eye-check-outline" : "mdi:check-all"}" class="${isBusy ? "spin" : ""}" style="--mdc-icon-size:15px"></ha-icon>
+                ${this._esc(btnTxt)}
+              </button>
+            </div>
+          </div>
+        `;
+      };
+
+      const res = this._modal.result;
+      let resHtml = "";
+      if (res) {
+        if (!res.ok) {
+          resHtml = `<div class="ops-alert err" style="margin-top:14px">${this._esc(res.error || "Error")}</div>`;
+        } else {
+          const itemMeta = allItems.find((x) => x.key === res.setting);
+          const lbl = itemMeta ? itemMeta.label : res.setting;
+          const hdr = this._t(res.dry_run ? "global_res_dry" : "global_res_done", {
+            label: lbl,
+            val: String(res.value),
+            upd: (res.updated || []).length,
+            ok: (res.already_ok || []).length,
+            skip: (res.skipped || []).length,
+            fail: (res.failed || []).length,
+          });
+          const lines = [
+            ...(res.updated || []).map(
+              (x) => `${res.dry_run ? "~" : "✓"} ${x.name}: ${x.detail}${x.rebooted ? " (rebooted)" : ""}`
+            ),
+            ...(res.failed || []).map((x) => `✗ ${x.name}: ${x.detail}`),
+            ...(res.skipped || []).map((x) => `– ${x.name}: ${x.detail}`),
+          ].join("\n");
+          const cls = (res.failed || []).length ? "warn" : "ok";
+          resHtml = `
+            <div class="ops-alert ${cls}" style="margin-top:14px">
+              <strong>${this._esc(hdr)}</strong>
+              ${lines ? `<pre class="ops-log">${this._esc(lines)}</pre>` : ""}
+            </div>
+          `;
+        }
+      }
+
+      bg.innerHTML = `
+        <div class="modal wide">
+          <div class="modal-head">
+            <div>
+              <h2><ha-icon icon="mdi:tune-variant" style="--mdc-icon-size:22px;color:var(--primary-color,#03a9f4)"></ha-icon> ${this._esc(this._t("global_title"))}</h2>
+              <div class="modal-sub">${this._esc(this._t("global_sub"))}</div>
+            </div>
+          </div>
+
+          <label class="gs-dry-bar">
+            <input type="checkbox" id="gs-dry-run" ${dryRun ? "checked" : ""} ${busyKey ? "disabled" : ""} />
+            <span>${this._esc(this._t("global_dry_run"))}</span>
+          </label>
+
+          <div class="sec-title">${this._esc(this._t("global_sec_net"))}</div>
+          <div class="gs-list">
+            ${netItems.map(rowHtml).join("")}
+          </div>
+
+          <div class="modal-section">
+            <div class="sec-title">${this._esc(this._t("global_sec_sys"))}</div>
+            <div class="gs-list">
+              ${sysItems.map(rowHtml).join("")}
+            </div>
+          </div>
+
+          ${resHtml}
+
+          <div class="modal-actions">
+            <button class="btn" id="gs-close" ${busyKey ? "disabled" : ""}>${this._esc(this._t("btn_close"))}</button>
+          </div>
+        </div>
+      `;
+
+      bg.querySelector("#gs-close").addEventListener("click", () => {
+        if (this._modal?.busySetting) return;
+        this._modal = null;
+        this._renderModal();
+      });
+
+      bg.querySelector("#gs-dry-run").addEventListener("change", (e) => {
+        this._captureModalDraft();
+        this._modal.dryRun = Boolean(e.target.checked);
+        this._renderModal();
+      });
+
+      bg.querySelectorAll("[data-gs-pick]").forEach((pill) => {
+        pill.addEventListener("click", () => {
+          const k = pill.dataset.gsPick;
+          const v = pill.dataset.gsVal;
+          const inp = bg.querySelector(`[data-gs-input="${k}"]`);
+          if (inp) {
+            inp.value = v;
+            inp.focus();
+          }
+          if (this._modal?.values) this._modal.values[k] = v;
+        });
+      });
+
+      bg.querySelectorAll("[data-gs-apply]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          this._captureModalDraft();
+          const key = btn.dataset.gsApply;
+          const item = allItems.find((x) => x.key === key);
+          const rawVal = (this._modal.values?.[key] ?? "").toString().trim();
+          if (item?.kind === "text" && !rawVal) {
+            this._showToast(this._t("global_err_empty"), "err");
+            return;
+          }
+          const valToSend = item?.kind === "bool" ? rawVal === "true" : rawVal;
+          const displayVal =
+            item?.kind === "bool"
+              ? (item.opts.find(([ov]) => ov === rawVal)?.[1] || rawVal)
+              : rawVal;
+          const isDry = Boolean(this._modal.dryRun);
+          if (!isDry) {
+            const cKey = key === "dns" || key === "gateway" ? "global_confirm_net" : "global_confirm";
+            if (!confirm(this._t(cKey, { label: item?.label || key, val: displayVal }))) return;
+          }
+
+          this._modal.busySetting = key;
+          this._modal.result = null;
+          this._renderModal();
+          try {
+            const r = await this._callAction(
+              `global_${key}`,
+              { action: "apply_global_setting", setting: key, value: valToSend, dry_run: isDry },
+              (resp) => {
+                if (!resp?.ok) return null;
+                return isDry
+                  ? this._t("toast_global_dry", {
+                      label: item?.label || key,
+                      upd: (resp.updated || []).length,
+                      skip: (resp.skipped || []).length,
+                    })
+                  : this._t("toast_global_done", {
+                      label: item?.label || key,
+                      upd: (resp.updated || []).length,
+                      ok: (resp.already_ok || []).length,
+                      fail: (resp.failed || []).length,
+                    });
+              }
+            );
+            if (this._modal && this._modal.type === "global") {
+              this._modal.result = r || { ok: false, error: "Request failed" };
+            }
+          } finally {
+            if (this._modal && this._modal.type === "global") {
+              this._modal.busySetting = null;
+              this._renderModal();
+            }
+          }
+        });
       });
     }
   }

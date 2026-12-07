@@ -244,3 +244,37 @@ replace_device:
       required: false
       selector:
         text:
+
+apply_global_setting:
+  name: Apply global setting to all Shellys
+  description: Apply a single network or system configuration parameter (DNS, gateway, switch factory-reset protection, SNTP, timezone, Eco mode, Cloud, BLE, discoverable) across all reachable active Shelly devices.
+  fields:
+    setting:
+      name: Setting
+      description: Parameter to apply across devices.
+      required: true
+      selector:
+        select:
+          options:
+            - dns
+            - gateway
+            - disable_switch_reset
+            - sntp_server
+            - timezone
+            - eco_mode
+            - cloud_enabled
+            - ble_enabled
+            - discoverable
+    value:
+      name: Value
+      description: Target value (IPv4 address for dns/gateway, hostname/IP for sntp_server, IANA timezone for timezone, or true/false for boolean settings).
+      required: true
+      selector:
+        text:
+    dry_run:
+      name: Dry run
+      description: If true, simulate and report which devices would be updated without changing any device.
+      default: false
+      required: false
+      selector:
+        boolean:

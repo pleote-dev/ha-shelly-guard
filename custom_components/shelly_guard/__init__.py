@@ -55,6 +55,7 @@ SERVICE_NAMES = (
     "set_lifecycle",
     "confirm_new_device",
     "replace_device",
+    "apply_global_setting",
 )
 
 
@@ -147,6 +148,13 @@ class ShellyGuardActionView(HomeAssistantView):
                 vendor=body.get("vendor"),
                 invoice_number=body.get("invoice_number"),
                 notes=body.get("notes"),
+            )
+            return self.json(res)
+        if act == "apply_global_setting":
+            res = await manager.async_apply_global_setting(
+                setting=str(body.get("setting") or ""),
+                value=body.get("value"),
+                dry_run=bool(body.get("dry_run", False)),
             )
             return self.json(res)
         return self.json({"ok": False, "error": f"unknown action '{act}'"}, status_code=400)
@@ -295,6 +303,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         )
 
+    async def _svc_apply_global(call: ServiceCall) -> dict[str, Any]:
+        return await manager.async_apply_global_setting(
+            setting=str(call.data.get("setting") or ""),
+            value=call.data.get("value"),
+            dry_run=bool(call.data.get("dry_run", False)),
+        )
+
     services: dict[str, Any] = {
         "check": _svc_check,
         "check_device": _svc_check_device,
@@ -310,8 +325,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "set_lifecycle": _svc_set_lifecycle,
         "confirm_new_device": _svc_confirm_new,
         "replace_device": _svc_replace,
+        "apply_global_setting": _svc_apply_global,
     }
-    response_services = {"check_device", "backup_device", "restore"}
+    response_services = {"check_device", "backup_device", "restore", "apply_global_setting"}
     for name, handler in services.items():
         if SupportsResponse is not None and name in response_services:
             hass.services.async_register(

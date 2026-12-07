@@ -38,9 +38,12 @@
   * Mostra para cada Shelly a data/hora exata do último backup, o hash SHA-256 (`digest`), o número de versões históricas guardadas e o estado da proteção contra reset por interruptor;
   * Botões individuais para **Check**, **Backup Now** (com confirmação imediata se houve alterações de parâmetros gravadas num novo snapshot), **Restore** (escolha entre o último backup ou versões datadas anteriores, **Simular / Dry Run** e **Restaurar Agora** com IP opcional), **Upgrade de Firmware** e **Web UI**;
   * Guarda **data de compra**, **duração da garantia** (36 meses por defeito), **vendedor/loja**, **nº de fatura** e notas (em `/share/shelly_guard/metadata.json`), destacando loja + fatura nos dispositivos avariados para pedidos de RMA.
+* **Menu de Configurações Globais (Alterações em Massa):**
+  * Botão **Config. Globais** no cabeçalho do dashboard (ao lado de **Reload**) com resumo em tempo real dos valores detetados em todos os dispositivos;
+  * Botões individuais **Aplicar a Todos** (com opção de **Simular / Dry Run**) para **DNS** e **Gateway** (apenas dispositivos com IP estático, ignorando DHCP em segurança), **Proteção contra Reset por Interruptor**, **Servidor SNTP/NTP**, **Fuso Horário**, **Modo Eco**, **Shelly Cloud**, **Bluetooth (BLE · Gen2+)** e **Descoberta Local (mDNS)** — atualizando automaticamente os backups após cada alteração.
 * **Dashboard dedicado na barra lateral (`Shelly Guard`):**
   * Servido diretamente pela integração via API autenticada (`/api/shelly_guard/state`), com tradução automática **Português / Inglês** consoante o idioma do utilizador no Home Assistant;
-  * Atalhos no header para **Reload**, **Backup All** e **Check Completo**;
+  * Atalhos no header para **Config. Globais**, **Reload**, **Backup All** e **Check Completo**;
   * KPIs clicáveis, filtros rápidos, pesquisa em tempo real, links diretos `http://host:port`, firmware atual com botão **Upgrade** (ativo apenas quando há atualização disponível) e botão **Check** individual.
 * **Integrações opcionais:** sincronização de nomes/áreas com **NetAlertX** (configurável nas Opções), auditoria de scripts/webhooks duplicados e gestão de reservas DHCP em routers **ASUS** (quando a integração `AsusRouter` está instalada).
 
@@ -84,6 +87,7 @@ Copia a pasta `custom_components/shelly_guard` para `/config/custom_components/s
 | `shelly_guard.set_lifecycle` | Marca um dispositivo como `active`, `faulty` (avariado) ou `replaced` (substituído). |
 | `shelly_guard.confirm_new_device` | Confirma um Shelly recém-detetado como dispositivo novo. |
 | `shelly_guard.replace_device` | Restaura o backup de `old_mac` para `new_mac` e arquiva o dispositivo antigo como substituído. |
+| `shelly_guard.apply_global_setting` | Aplica uma configuração global (`dns`, `gateway`, `disable_switch_reset`, `sntp_server`, `timezone`, `eco_mode`, `cloud_enabled`, `ble_enabled`, `discoverable`) em todos os Shellys ativos acessíveis (suporta `dry_run`). |
 | `shelly_guard.reload` | Recarrega a integração Shelly Guard. |
 
 ---

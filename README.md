@@ -38,9 +38,12 @@
   * Individual device modal displays exact backup timestamp, SHA-256 snapshot digest, version count, and switch-reset protection status;
   * Direct per-device buttons for **Check**, **Backup Now** (with live confirmation of whether parameter changes created a new snapshot), **Restore** (choose latest or any historical snapshot, preview via **Dry Run**, or **Restore Now** with optional IP override), **Firmware Upgrade**, and **Web UI**;
   * Stores **purchase date**, **warranty duration** (default 36 months), **vendor/store**, **invoice number**, and notes per device (in `/share/shelly_guard/metadata.json`), highlighting store + invoice on faulty units for quick RMA claims.
+* **Global Settings Menu (Fleet-Wide Configuration):**
+  * Dedicated **Global Settings** button in the dashboard header (next to **Reload**) with live summaries of currently detected values across all devices;
+  * Individual **Apply to All** buttons (plus optional **Dry Run** simulation) for **DNS** and **Gateway** (static-IP devices only, safely skipping DHCP), **Switch Factory Reset Lock**, **SNTP/NTP server**, **Timezone**, **Eco Mode**, **Shelly Cloud**, **Bluetooth (BLE · Gen2+)**, and **Local Discovery (mDNS)** — automatically refreshing device backups after updates.
 * **Dedicated Sidebar Dashboard (`Shelly Guard`):**
   * Automatically served by the integration via an authenticated API (`/api/shelly_guard/state`) with automatic **English / Portuguese** UI localization following your Home Assistant user language;
-  * Header shortcuts for **Reload**, **Backup All**, and **Full Check**;
+  * Header shortcuts for **Global Settings**, **Reload**, **Backup All**, and **Full Check**;
   * Clickable KPIs, quick filters, live search, direct `http://host:port` links, firmware version & active **Upgrade** button (enabled only when an update is available), and per-device **Check** button.
 * **Optional Integrations:** Sync names/areas to **NetAlertX** (configured in Options), audit duplicate scripts/webhooks, and manage **ASUS Router** DHCP static reservations (when `AsusRouter` is installed).
 
@@ -84,6 +87,7 @@ Copy `custom_components/shelly_guard` into `/config/custom_components/shelly_gua
 | `shelly_guard.set_lifecycle` | Marks a device as `active`, `faulty`, or `replaced`. |
 | `shelly_guard.confirm_new_device` | Confirms a newly detected Shelly as a brand-new device. |
 | `shelly_guard.replace_device` | Restores backup from `old_mac` onto `new_mac` and archives the old device as replaced. |
+| `shelly_guard.apply_global_setting` | Applies a single global setting (`dns`, `gateway`, `disable_switch_reset`, `sntp_server`, `timezone`, `eco_mode`, `cloud_enabled`, `ble_enabled`, `discoverable`) across all reachable active Shellys (supports `dry_run`). |
 | `shelly_guard.reload` | Reloads the Shelly Guard integration. |
 
 ---

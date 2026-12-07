@@ -1177,3 +1177,148 @@ class ShellyGuardManager:
                 missing.append(f"{dev['name']} {cm} [{code}]")
         self.status["netalertx"] = {"renamed": ok, "failed": missing}
         self._publish()
+
+    async def async_apply_global_setting(
+        self,
+        setting: str,
+        value: Any,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Apply a single global setting across all active reachable Shelly devices."""
+        try:
+            key, norm_val = core.validate_global_setting(setting, value)
+        except ValueError as err:
+            return {"ok": False, "error": str(err)}
+
+        if self._lock.locked():
+            return {
+                "ok": False,
+                "error": "Another Shelly Guard operation is running; please wait a moment and try again.",
+            }
+
+        async with self._lock:
+            inv = self.shelly_inventory()
+            keep = int(self._cfg(CONF_KEEP_VERSIONS, DEFAULT_KEEP_VERSIONS))
+            du = self._cfg(CONF_SHELLY_USER, DEFAULT_SHELLY_USER) or DEFAULT_SHELLY_USER
+            dp = self._cfg(CONF_SHELLY_PASSWORD, "") or ""
+
+            targets: list[tuple[str, dict[str, Any]]] = []
+            for mac, dev in sorted(inv.items(), key=lambda kv: (kv[1].get("name") or "").lower()):
+                lifecycle = (self.metadata.get(mac) or {}).get("lifecycle") or "active"
+                if lifecycle in ("faulty", "replaced"):
+                    continue
+                targets.append((mac, dev))
+
+            updated: list[dict[str, Any]] = []
+            already_ok: list[dict[str, Any]] = []
+            skipped: list[dict[str, Any]] = []
+            failed: list[dict[str, Any]] = []
+
+            sem = asyncio.Semaphore(6)
+
+            async def _process(mac: str, dev: dict[str, Any]) -> None:
+                async with sem:
+                    meta = self._touch_meta_snapshot(mac, dev)
+                    try:
+                        cur = await self.hass.async_add_executor_job(core.fetch_device, dev, du, dp)
+                    except Exception as err:
+                        failed.append(
+                            {
+                                "mac": mac,
+                                "name": dev["name"],
+                                "detail": f"Offline / unreachable ({type(err).__name__})",
+                            }
+                        )
+                        return
+
+                    try:
+                        res = await self.hass.async_add_executor_job(
+                            core.apply_global_setting_device,
+                            dev,
+                            cur,
+                            key,
+                            norm_val,
+                            dry_run,
+                            du,
+                            dp,
+                        )
+                    except Exception as err:
+                        failed.append(
+                            {
+                                "mac": mac,
+                                "name": dev["name"],
+                                "detail": str(err)[:160],
+                            }
+                        )
+                        return
+
+                    st = res.get("status")
+                    item = {
+                        "mac": mac,
+                        "name": dev["name"],
+                        "detail": res.get("detail") or "",
+                        "rebooted": bool(res.get("rebooted")),
+                    }
+                    if st in ("updated", "would_update"):
+                        updated.append(item)
+                        if st == "updated":
+                            if not res.get("rebooted"):
+                                try:
+                                    cur2 = await self.hass.async_add_executor_job(core.fetch_device, dev, du, dp)
+                                    await self.hass.async_add_executor_job(
+                                        core.write_backup, self.backup_dir, mac, cur2, keep
+                                    )
+                                    bcount = await self.hass.async_add_executor_job(
+                                        core.count_backups, self.backup_dir, mac
+                                    )
+                                    self.device_table[mac] = core.build_device_row(
+                                        mac, dev, cur=cur2, backup=cur2, online=True, meta=meta, backup_count=bcount
+                                    )
+                                except Exception:
+                                    if mac in self.device_table:
+                                        gs = dict(self.device_table[mac].get("global_settings") or {})
+                                        gs[key] = norm_val
+                                        self.device_table[mac]["global_settings"] = gs
+                            else:
+                                if mac in self.device_table:
+                                    gs = dict(self.device_table[mac].get("global_settings") or {})
+                                    gs[key] = norm_val
+                                    self.device_table[mac]["global_settings"] = gs
+                                    if key == "disable_switch_reset":
+                                        self.device_table[mac]["hardened"] = bool(norm_val)
+                    elif st == "already_ok":
+                        already_ok.append(item)
+                        # Refresh cached global_settings row from live read
+                        if mac in self.device_table:
+                            self.device_table[mac]["global_settings"] = core.extract_global_settings(cur)
+                            self.device_table[mac]["hardened"] = not core.reset_by_input_enabled(cur)
+                    elif st == "skipped":
+                        skipped.append(item)
+                        if mac in self.device_table:
+                            self.device_table[mac]["global_settings"] = core.extract_global_settings(cur)
+                    else:
+                        failed.append(item)
+
+            await asyncio.gather(*(_process(mac, dev) for mac, dev in targets))
+
+            updated.sort(key=lambda x: x["name"].lower())
+            already_ok.sort(key=lambda x: x["name"].lower())
+            skipped.sort(key=lambda x: x["name"].lower())
+            failed.sort(key=lambda x: x["name"].lower())
+
+            if not dry_run:
+                self.status["last_global_apply"] = (
+                    f"{key}={norm_val} ({len(updated)} updated) @ {datetime.datetime.now().strftime('%H:%M:%S')}"
+                )
+            self._publish()
+            return {
+                "ok": True,
+                "setting": key,
+                "value": norm_val,
+                "dry_run": bool(dry_run),
+                "total": len(targets),
+                "updated": updated,
+                "already_ok": already_ok,
+                "skipped": skipped,
+                "failed": failed,
+            }

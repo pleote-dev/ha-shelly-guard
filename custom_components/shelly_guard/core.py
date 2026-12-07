@@ -6,6 +6,7 @@ import base64
 import datetime
 import hashlib
 import html as _html
+import ipaddress
 import json
 import os
 import re as _re
@@ -823,6 +824,7 @@ def build_device_row(
         "fw": extract_fw(dev, cur, backup),
         "update_entity": dev.get("update_entity") or "",
         "hardened": (not reset_by_input_enabled(cur)) if cur else None,
+        "global_settings": extract_global_settings(cur or backup),
         "checked_at": datetime.datetime.now().isoformat(timespec="seconds"),
         "error": str(err)[:120] if err else "",
         "lifecycle": m.get("lifecycle") or "active",
@@ -1132,3 +1134,390 @@ def restore_device(
         if any(k.startswith("cover:") for k in (backup["config"].get("config") or {})):
             failed.append("cover: run calibration in HA/web UI (Cover.Calibrate)")
     return done, failed
+
+
+# ---------------------------------------------------------------------------
+# Global Settings (fleet-wide parameter updates for Gen1 & Gen2+)
+# ---------------------------------------------------------------------------
+
+GLOBAL_SETTINGS_KEYS = (
+    "dns",
+    "gateway",
+    "disable_switch_reset",
+    "sntp_server",
+    "timezone",
+    "eco_mode",
+    "cloud_enabled",
+    "ble_enabled",
+    "discoverable",
+)
+
+GLOBAL_BOOL_SETTINGS = {
+    "disable_switch_reset",
+    "eco_mode",
+    "cloud_enabled",
+    "ble_enabled",
+    "discoverable",
+}
+
+
+def _to_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    s = str(val or "").strip().lower()
+    if s in ("true", "1", "yes", "on"):
+        return True
+    if s in ("false", "0", "no", "off"):
+        return False
+    raise ValueError(f"invalid boolean value: {val}")
+
+
+def validate_global_setting(setting: str, value: Any) -> tuple[str, Any]:
+    """Validate and normalize (setting, value) pair for global application."""
+    key = str(setting or "").strip()
+    if key not in GLOBAL_SETTINGS_KEYS:
+        raise ValueError(f"unsupported global setting: {key}")
+    if key in ("dns", "gateway"):
+        s = str(value or "").strip()
+        try:
+            ip = str(ipaddress.IPv4Address(s))
+        except Exception as err:
+            raise ValueError(f"invalid IPv4 address for {key}: '{s}'") from err
+        return key, ip
+    if key in ("sntp_server", "timezone"):
+        s = str(value or "").strip()
+        if not s:
+            raise ValueError(f"{key} cannot be empty")
+        return key, s
+    if key in GLOBAL_BOOL_SETTINGS:
+        return key, _to_bool(value)
+    return key, value
+
+
+def extract_global_settings(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """Extract current global-configurable parameters from a device payload (live or backup)."""
+    if not payload or not isinstance(payload, dict):
+        return {}
+    gen = int(payload.get("gen") or 1)
+    cfg_wrap = payload.get("config") or {}
+    if gen == 1:
+        st = cfg_wrap.get("settings") or {}
+        sta = st.get("wifi_sta") or {}
+        sntp = st.get("sntp") or {}
+        cloud = st.get("cloud") or {}
+        return {
+            "ipv4_mode": str(sta.get("ipv4_method") or ""),
+            "iface": "wifi",
+            "dns": str(sta.get("dns") or ""),
+            "gateway": str(sta.get("gw") or ""),
+            "disable_switch_reset": not reset_by_input_enabled(payload),
+            "sntp_server": str(sntp.get("server") or st.get("sntp_server") or ""),
+            "timezone": str(st.get("timezone") or ""),
+            "eco_mode": bool(st["eco_mode_enabled"]) if "eco_mode_enabled" in st else None,
+            "cloud_enabled": bool(cloud["enabled"]) if "enabled" in cloud else None,
+            "ble_enabled": None,
+            "discoverable": bool(st["discoverable"]) if "discoverable" in st else None,
+        }
+
+    conf = cfg_wrap.get("config") or {}
+    eth = conf.get("eth") or {}
+    sta = (conf.get("wifi") or {}).get("sta") or {}
+    use_eth = bool(eth.get("enable"))
+    net = eth if use_eth else sta
+    sysc = conf.get("sys") or {}
+    dev_cfg = sysc.get("device") or {}
+    loc_cfg = sysc.get("location") or {}
+    sntp_cfg = sysc.get("sntp") or {}
+    cloud_cfg = conf.get("cloud") or {}
+    ble_cfg = conf.get("ble")
+    has_inputs = any(k.startswith("input:") and isinstance(v, dict) for k, v in conf.items())
+    return {
+        "ipv4_mode": str(net.get("ipv4mode") or ""),
+        "iface": "eth" if use_eth else "wifi",
+        "dns": str(net.get("nameserver") or ""),
+        "gateway": str(net.get("gw") or ""),
+        "disable_switch_reset": (not reset_by_input_enabled(payload)) if has_inputs else None,
+        "sntp_server": str(sntp_cfg.get("server") or ""),
+        "timezone": str(loc_cfg.get("tz") or ""),
+        "eco_mode": bool(dev_cfg["eco_mode"]) if "eco_mode" in dev_cfg else None,
+        "cloud_enabled": bool(cloud_cfg["enable"]) if "enable" in cloud_cfg else None,
+        "ble_enabled": bool(ble_cfg["enable"]) if isinstance(ble_cfg, dict) and "enable" in ble_cfg else None,
+        "discoverable": bool(dev_cfg["discoverable"]) if "discoverable" in dev_cfg else None,
+    }
+
+
+def apply_global_setting_device(
+    dev: dict[str, Any],
+    current: dict[str, Any],
+    setting: str,
+    value: Any,
+    dry_run: bool = False,
+    default_user: str = "admin",
+    default_pass: str = "",
+) -> dict[str, Any]:
+    """Apply a single global setting to one online Shelly (Gen1 or Gen2+)."""
+    key, val = validate_global_setting(setting, value)
+    host = dev_addr(dev)
+    gen = int(dev.get("gen") or current.get("gen") or 1)
+    port = int(dev.get("port") or 80)
+    u = dev.get("user") or default_user
+    p = dev.get("password") or default_pass
+
+    def _finish_rpc(res: Any, detail: str, before: Any, after: Any) -> dict[str, Any]:
+        rebooted = False
+        if isinstance(res, dict) and res.get("restart_required"):
+            try:
+                rpc(host, "Shelly.Reboot", user=u, password=p)
+                rebooted = True
+            except Exception:
+                pass
+        return {
+            "status": "updated",
+            "detail": detail,
+            "before": before,
+            "after": after,
+            "rebooted": rebooted,
+        }
+
+    # --- Network settings: DNS & Gateway (Static IP only) ---
+    if key in ("dns", "gateway"):
+        if port != 80:
+            return {"status": "skipped", "detail": "Range Extender client (DHCP)", "rebooted": False}
+        if gen == 1:
+            sta = (current.get("config", {}).get("settings") or {}).get("wifi_sta") or {}
+            if sta.get("ipv4_method") != "static" or not sta.get("ip"):
+                return {"status": "skipped", "detail": "DHCP", "rebooted": False}
+            cur_val = str(sta.get("dns" if key == "dns" else "gw") or "").strip()
+            if cur_val == val:
+                return {"status": "already_ok", "detail": cur_val, "before": cur_val, "after": val, "rebooted": False}
+            detail = f"{cur_val or '—'} → {val}"
+            if dry_run:
+                return {"status": "would_update", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+            params: dict[str, Any] = {
+                "ipv4_method": "static",
+                "ip": sta["ip"],
+                "netmask": sta.get("mask") or "255.255.255.0",
+                "gateway": val if key == "gateway" else (sta.get("gw") or ""),
+                "dns": val if key == "dns" else (sta.get("dns") or ""),
+            }
+            gen1_get(host, "/settings/sta", params, user=u, password=p)
+            return {"status": "updated", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+
+        conf = current.get("config", {}).get("config") or {}
+        eth = conf.get("eth") or {}
+        sta = (conf.get("wifi") or {}).get("sta") or {}
+        use_eth = bool(eth.get("enable"))
+        net = eth if use_eth else sta
+        if net.get("ipv4mode") != "static" or not net.get("ip"):
+            return {"status": "skipped", "detail": "DHCP", "rebooted": False}
+        field = "nameserver" if key == "dns" else "gw"
+        cur_val = str(net.get(field) or "").strip()
+        if cur_val == val:
+            return {"status": "already_ok", "detail": cur_val, "before": cur_val, "after": val, "rebooted": False}
+        detail = f"{cur_val or '—'} → {val}"
+        if dry_run:
+            return {"status": "would_update", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+        new_net: dict[str, Any] = {
+            "ipv4mode": "static",
+            "ip": net["ip"],
+            "netmask": net.get("netmask"),
+            "gw": val if key == "gateway" else net.get("gw"),
+            "nameserver": val if key == "dns" else net.get("nameserver"),
+        }
+        if use_eth:
+            new_net["enable"] = True
+            res = rpc(host, "Eth.SetConfig", {"config": new_net}, user=u, password=p)
+        else:
+            res = rpc(host, "WiFi.SetConfig", {"config": {"sta": new_net}}, user=u, password=p)
+        return _finish_rpc(res, detail, cur_val, val)
+
+    # --- Disable factory reset from switch ---
+    if key == "disable_switch_reset":
+        want_protected = bool(val)
+        if gen == 1:
+            st = current.get("config", {}).get("settings") or {}
+            cur_protected = not bool(st.get("factory_reset_from_switch") or st.get("pon_wifi_reset"))
+            if cur_protected == want_protected:
+                return {"status": "already_ok", "detail": str(cur_protected), "before": cur_protected, "after": want_protected, "rebooted": False}
+            detail = f"{cur_protected} → {want_protected}"
+            if dry_run:
+                return {"status": "would_update", "detail": detail, "before": cur_protected, "after": want_protected, "rebooted": False}
+            params = {"factory_reset_from_switch": _gen1_val(not want_protected)}
+            if "pon_wifi_reset" in st:
+                params["pon_wifi_reset"] = _gen1_val(not want_protected)
+            gen1_get(host, "/settings", params, user=u, password=p)
+            return {"status": "updated", "detail": detail, "before": cur_protected, "after": want_protected, "rebooted": False}
+
+        conf = current.get("config", {}).get("config") or {}
+        inputs = [(k, v) for k, v in conf.items() if k.startswith("input:") and isinstance(v, dict)]
+        if not inputs:
+            return {"status": "skipped", "detail": "No inputs", "rebooted": False}
+        target_fr = not want_protected
+        to_change = [int(k.split(":")[1]) for k, v in inputs if bool(v.get("factory_reset")) != target_fr]
+        if not to_change:
+            return {"status": "already_ok", "detail": str(want_protected), "before": want_protected, "after": want_protected, "rebooted": False}
+        detail = f"{len(to_change)} input(s) → factory_reset={str(target_fr).lower()}"
+        if dry_run:
+            return {"status": "would_update", "detail": detail, "before": not want_protected, "after": want_protected, "rebooted": False}
+        rebooted = False
+        for iid in to_change:
+            res = rpc(host, "Input.SetConfig", {"id": iid, "config": {"factory_reset": target_fr}}, user=u, password=p)
+            if isinstance(res, dict) and res.get("restart_required"):
+                rebooted = True
+        if rebooted:
+            try:
+                rpc(host, "Shelly.Reboot", user=u, password=p)
+            except Exception:
+                rebooted = False
+        return {"status": "updated", "detail": detail, "before": not want_protected, "after": want_protected, "rebooted": rebooted}
+
+    # --- SNTP / NTP Server ---
+    if key == "sntp_server":
+        if gen == 1:
+            st = current.get("config", {}).get("settings") or {}
+            cur_val = str(((st.get("sntp") or {}).get("server")) or st.get("sntp_server") or "").strip()
+            if cur_val == val:
+                return {"status": "already_ok", "detail": cur_val, "before": cur_val, "after": val, "rebooted": False}
+            detail = f"{cur_val or '—'} → {val}"
+            if dry_run:
+                return {"status": "would_update", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+            gen1_get(host, "/settings", {"sntp_server": val}, user=u, password=p)
+            return {"status": "updated", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+
+        conf = current.get("config", {}).get("config") or {}
+        cur_val = str((((conf.get("sys") or {}).get("sntp")) or {}).get("server") or "").strip()
+        if cur_val == val:
+            return {"status": "already_ok", "detail": cur_val, "before": cur_val, "after": val, "rebooted": False}
+        detail = f"{cur_val or '—'} → {val}"
+        if dry_run:
+            return {"status": "would_update", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+        res = rpc(host, "Sys.SetConfig", {"config": {"sntp": {"server": val}}}, user=u, password=p)
+        return _finish_rpc(res, detail, cur_val, val)
+
+    # --- Timezone ---
+    if key == "timezone":
+        if gen == 1:
+            st = current.get("config", {}).get("settings") or {}
+            cur_val = str(st.get("timezone") or "").strip()
+            if cur_val == val:
+                return {"status": "already_ok", "detail": cur_val, "before": cur_val, "after": val, "rebooted": False}
+            detail = f"{cur_val or '—'} → {val}"
+            if dry_run:
+                return {"status": "would_update", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+            gen1_get(host, "/settings", {"tzautodetect": "false", "timezone": val}, user=u, password=p)
+            return {"status": "updated", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+
+        conf = current.get("config", {}).get("config") or {}
+        cur_val = str((((conf.get("sys") or {}).get("location")) or {}).get("tz") or "").strip()
+        if cur_val == val:
+            return {"status": "already_ok", "detail": cur_val, "before": cur_val, "after": val, "rebooted": False}
+        detail = f"{cur_val or '—'} → {val}"
+        if dry_run:
+            return {"status": "would_update", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
+        res = rpc(host, "Sys.SetConfig", {"config": {"location": {"tz": val}}}, user=u, password=p)
+        return _finish_rpc(res, detail, cur_val, val)
+
+    # --- Eco Mode ---
+    if key == "eco_mode":
+        bval = bool(val)
+        if gen == 1:
+            st = current.get("config", {}).get("settings") or {}
+            if "eco_mode_enabled" not in st:
+                return {"status": "skipped", "detail": "Not supported", "rebooted": False}
+            cur_val = bool(st.get("eco_mode_enabled"))
+            if cur_val == bval:
+                return {"status": "already_ok", "detail": str(cur_val), "before": cur_val, "after": bval, "rebooted": False}
+            detail = f"{cur_val} → {bval}"
+            if dry_run:
+                return {"status": "would_update", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+            gen1_get(host, "/settings", {"eco_mode_enabled": _gen1_val(bval)}, user=u, password=p)
+            return {"status": "updated", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+
+        dev_cfg = ((current.get("config", {}).get("config") or {}).get("sys") or {}).get("device") or {}
+        if "eco_mode" not in dev_cfg:
+            return {"status": "skipped", "detail": "Not supported", "rebooted": False}
+        cur_val = bool(dev_cfg.get("eco_mode"))
+        if cur_val == bval:
+            return {"status": "already_ok", "detail": str(cur_val), "before": cur_val, "after": bval, "rebooted": False}
+        detail = f"{cur_val} → {bval}"
+        if dry_run:
+            return {"status": "would_update", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+        res = rpc(host, "Sys.SetConfig", {"config": {"device": {"eco_mode": bval}}}, user=u, password=p)
+        return _finish_rpc(res, detail, cur_val, bval)
+
+    # --- Shelly Cloud ---
+    if key == "cloud_enabled":
+        bval = bool(val)
+        if gen == 1:
+            cl = (current.get("config", {}).get("settings") or {}).get("cloud") or {}
+            if "enabled" not in cl:
+                return {"status": "skipped", "detail": "Not supported", "rebooted": False}
+            cur_val = bool(cl.get("enabled"))
+            if cur_val == bval:
+                return {"status": "already_ok", "detail": str(cur_val), "before": cur_val, "after": bval, "rebooted": False}
+            detail = f"{cur_val} → {bval}"
+            if dry_run:
+                return {"status": "would_update", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+            gen1_get(host, "/settings/cloud", {"enabled": _gen1_val(bval)}, user=u, password=p)
+            return {"status": "updated", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+
+        cl = (current.get("config", {}).get("config") or {}).get("cloud") or {}
+        if "enable" not in cl:
+            return {"status": "skipped", "detail": "Not supported", "rebooted": False}
+        cur_val = bool(cl.get("enable"))
+        if cur_val == bval:
+            return {"status": "already_ok", "detail": str(cur_val), "before": cur_val, "after": bval, "rebooted": False}
+        detail = f"{cur_val} → {bval}"
+        if dry_run:
+            return {"status": "would_update", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+        res = rpc(host, "Cloud.SetConfig", {"config": {"enable": bval}}, user=u, password=p)
+        return _finish_rpc(res, detail, cur_val, bval)
+
+    # --- Bluetooth (BLE, Gen2+ only) ---
+    if key == "ble_enabled":
+        bval = bool(val)
+        if gen == 1:
+            return {"status": "skipped", "detail": "Gen2+ only", "rebooted": False}
+        ble = (current.get("config", {}).get("config") or {}).get("ble")
+        if not isinstance(ble, dict) or "enable" not in ble:
+            return {"status": "skipped", "detail": "Not supported", "rebooted": False}
+        cur_val = bool(ble.get("enable"))
+        if cur_val == bval:
+            return {"status": "already_ok", "detail": str(cur_val), "before": cur_val, "after": bval, "rebooted": False}
+        detail = f"{cur_val} → {bval}"
+        if dry_run:
+            return {"status": "would_update", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+        res = rpc(host, "BLE.SetConfig", {"config": {"enable": bval}}, user=u, password=p)
+        return _finish_rpc(res, detail, cur_val, bval)
+
+    # --- Discoverable (mDNS) ---
+    if key == "discoverable":
+        bval = bool(val)
+        if gen == 1:
+            st = current.get("config", {}).get("settings") or {}
+            if "discoverable" not in st:
+                return {"status": "skipped", "detail": "Not supported", "rebooted": False}
+            cur_val = bool(st.get("discoverable"))
+            if cur_val == bval:
+                return {"status": "already_ok", "detail": str(cur_val), "before": cur_val, "after": bval, "rebooted": False}
+            detail = f"{cur_val} → {bval}"
+            if dry_run:
+                return {"status": "would_update", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+            gen1_get(host, "/settings", {"discoverable": _gen1_val(bval)}, user=u, password=p)
+            return {"status": "updated", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+
+        dev_cfg = ((current.get("config", {}).get("config") or {}).get("sys") or {}).get("device") or {}
+        if "discoverable" not in dev_cfg:
+            return {"status": "skipped", "detail": "Not supported", "rebooted": False}
+        cur_val = bool(dev_cfg.get("discoverable"))
+        if cur_val == bval:
+            return {"status": "already_ok", "detail": str(cur_val), "before": cur_val, "after": bval, "rebooted": False}
+        detail = f"{cur_val} → {bval}"
+        if dry_run:
+            return {"status": "would_update", "detail": detail, "before": cur_val, "after": bval, "rebooted": False}
+        res = rpc(host, "Sys.SetConfig", {"config": {"device": {"discoverable": bval}}}, user=u, password=p)
+        return _finish_rpc(res, detail, cur_val, bval)
+
+    return {"status": "skipped", "detail": "Unsupported", "rebooted": False}
