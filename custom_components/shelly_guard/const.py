@@ -1,7 +1,7 @@
 """Constants for the Shelly Guard integration."""
 
 DOMAIN = "shelly_guard"
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 CONF_BACKUP_DIR = "backup_dir"
 CONF_KEEP_VERSIONS = "keep_versions"

@@ -103,6 +103,26 @@ class ShellyGuardManager:
         m.setdefault("lifecycle", "active")
         return m
 
+    def _log_device_event(self, mac: str, level: str, event: str, msg: str) -> None:
+        """Append a timestamped event to a device's persistent log (last 30 entries)."""
+        m = self.metadata.setdefault(mac, {"lifecycle": "active"})
+        evts = m.setdefault("events", [])
+        if not isinstance(evts, list):
+            evts = []
+            m["events"] = evts
+        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        clean_msg = str(msg or "").strip()[:220]
+        # Avoid spamming consecutive identical offline errors; refresh timestamp instead
+        if evts and evts[-1].get("event") == event and evts[-1].get("msg") == clean_msg and event == "offline":
+            evts[-1]["ts"] = ts
+            evts[-1]["count"] = int(evts[-1].get("count") or 1) + 1
+        else:
+            evts.append({"ts": ts, "level": level, "event": event, "msg": clean_msg})
+        if len(evts) > 30:
+            del evts[:-30]
+        if mac in self.device_table:
+            self.device_table[mac]["events"] = list(evts)
+
     @staticmethod
     def _apply_meta_fields(
         meta: dict[str, Any],
@@ -482,101 +502,149 @@ class ShellyGuardManager:
             offline_devs: dict[str, dict[str, Any]] = {}
             all_offline: dict[str, dict[str, Any]] = {}
 
-            for mac, dev in inv.items():
-                meta = self._touch_meta_snapshot(mac, dev)
-                lifecycle = meta.get("lifecycle") or "active"
-                backup = await self.hass.async_add_executor_job(core.read_backup, self.backup_dir, mac)
-                bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
-                try:
-                    cur = await self.hass.async_add_executor_job(core.fetch_device, dev, du, dp)
-                except Exception as e:
-                    err_msg = f"{type(e).__name__} {str(e)[:120]}"
-                    if lifecycle == "active":
-                        offline.append(f"{dev['name']}: {err_msg}")
-                        all_offline[mac] = dev
-                        self.offline_runs[mac] = self.offline_runs.get(mac, 0) + 1
-                        if self.offline_runs[mac] >= 2:
-                            offline_devs[mac] = dev
-                    self.device_table[mac] = core.build_device_row(
-                        mac, dev, cur=None, backup=backup, online=False, err=err_msg, meta=meta, backup_count=bcount
-                    )
-                    continue
+            # Prioritize devices with no backup first so Full Check always catches them immediately
+            ordered_inv = sorted(
+                inv.items(),
+                key=lambda kv: (
+                    1 if (self.device_table.get(kv[0]) or {}).get("has_backup") else 0,
+                    (kv[1].get("name") or "").lower(),
+                ),
+            )
+            sem = asyncio.Semaphore(8)
 
-                if self.offline_runs.pop(mac, 0) and mac in self.notified:
-                    self.notified.pop(mac, None)
-                    await self._notify(
-                        "Shelly back online",
-                        f"{dev['name']} ({dev.get('area') or '-'}) is back on the network.",
-                    )
-
-                if dev["gen"] != 1:
-                    online_gen2.append(dev)
-                    re_cfg = (
-                        ((cur["config"].get("config") or {}).get("wifi") or {}).get("ap") or {}
-                    ).get("range_extender") or {}
-                    if re_cfg.get("enable"):
-                        range_extenders.append(dev)
-
-                is_reset = core.payload_looks_factory(cur, backup)
-
-                if is_reset:
-                    self.suspect[mac] = self.suspect.get(mac, 0) + 1
-                    resets.append(dev["name"])
-                    self.device_table[mac] = core.build_device_row(
-                        mac, dev, cur=cur, backup=backup, online=True, reset=True, meta=meta, backup_count=bcount
-                    )
-                    if self.suspect[mac] < 2:
-                        continue
-                    self.suspect.pop(mac, None)
-                    if auto_restore and backup:
-                        done, failed = await self.hass.async_add_executor_job(
-                            core.restore_device, dev, backup, False, du, dp, wsec, wpass
-                        )
-                        restored.append(dev["name"])
-                        await self._notify(
-                            "Shelly restored",
-                            f"{dev['name']} ({dev.get('area') or '-'}) came back factory-reset and was "
-                            f"restored from {backup['saved_at']}: {len(done)} steps ok"
-                            + (f", to check: {'; '.join(failed)}" if failed else "."),
-                        )
-                        if failed:
-                            errors.extend(f"{dev['name']}: {f}" for f in failed)
-                    elif backup:
-                        await self._notify(
-                            "Shelly factory-reset detected",
-                            f"{dev['name']} lost its configuration. Backup from {backup['saved_at']} is ready.",
-                        )
-                    continue
-
-                self.suspect.pop(mac, None)
-                ch: list[Any] = []
-                if harden:
-                    try:
-                        ch = await self.hass.async_add_executor_job(core.harden_device, dev, cur, du, dp)
-                        if ch:
-                            hardened.append(f"{dev['name']}: {ch}")
-                    except Exception as e:
-                        errors.append(f"{dev['name']} harden: {e}")
-
-                try:
-                    final = (
-                        await self.hass.async_add_executor_job(core.fetch_device, dev, du, dp)
-                        if ch
-                        else cur
-                    )
-                    await self.hass.async_add_executor_job(core.write_backup, self.backup_dir, mac, final, keep)
+            async def _check_one(mac: str, dev: dict[str, Any]) -> None:
+                nonlocal saved
+                async with sem:
+                    meta = self._touch_meta_snapshot(mac, dev)
+                    lifecycle = meta.get("lifecycle") or "active"
+                    backup = await self.hass.async_add_executor_job(core.read_backup, self.backup_dir, mac)
                     bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
-                    saved += 1
-                    if core.reset_by_input_enabled(final):
-                        risky.append(dev["name"])
-                    self.device_table[mac] = core.build_device_row(
-                        mac, dev, cur=final, backup=final, online=True, meta=meta, backup_count=bcount
-                    )
-                except Exception as e:
-                    errors.append(f"{dev['name']} backup: {e}")
-                    self.device_table[mac] = core.build_device_row(
-                        mac, dev, cur=cur, backup=backup, online=True, err=str(e), meta=meta, backup_count=bcount
-                    )
+                    cur: dict[str, Any] | None = None
+                    last_err: Exception | None = None
+                    # Retry once if the device has no backup yet to overcome transient Wi-Fi hiccups
+                    attempts = 2 if backup is None else 1
+                    for attempt in range(attempts):
+                        try:
+                            cur = await self.hass.async_add_executor_job(core.fetch_device, dev, du, dp)
+                            last_err = None
+                            break
+                        except Exception as e:
+                            last_err = e
+                            if attempt + 1 < attempts:
+                                await asyncio.sleep(1.5)
+
+                    if cur is None:
+                        err_msg = f"{type(last_err).__name__}: {str(last_err)[:120]}" if last_err else "unreachable"
+                        if lifecycle == "active":
+                            offline.append(f"{dev['name']}: {err_msg}")
+                            all_offline[mac] = dev
+                            self.offline_runs[mac] = self.offline_runs.get(mac, 0) + 1
+                            if self.offline_runs[mac] >= 2:
+                                offline_devs[mac] = dev
+                        self._log_device_event(mac, "err", "offline", f"Check failed: {err_msg}")
+                        self.device_table[mac] = core.build_device_row(
+                            mac, dev, cur=None, backup=backup, online=False, err=err_msg, meta=meta, backup_count=bcount
+                        )
+                        return
+
+                    if self.offline_runs.pop(mac, 0):
+                        self._log_device_event(mac, "ok", "online", "Device back online")
+                        if mac in self.notified:
+                            self.notified.pop(mac, None)
+                            await self._notify(
+                                "Shelly back online",
+                                f"{dev['name']} ({dev.get('area') or '-'}) is back on the network.",
+                            )
+
+                    if dev["gen"] != 1:
+                        online_gen2.append(dev)
+                        re_cfg = (
+                            ((cur["config"].get("config") or {}).get("wifi") or {}).get("ap") or {}
+                        ).get("range_extender") or {}
+                        if re_cfg.get("enable"):
+                            range_extenders.append(dev)
+
+                    is_reset = core.payload_looks_factory(cur, backup)
+
+                    if is_reset:
+                        self.suspect[mac] = self.suspect.get(mac, 0) + 1
+                        resets.append(dev["name"])
+                        self._log_device_event(mac, "warn", "reset", "Factory-reset state detected")
+                        self.device_table[mac] = core.build_device_row(
+                            mac, dev, cur=cur, backup=backup, online=True, reset=True, meta=meta, backup_count=bcount
+                        )
+                        if self.suspect[mac] < 2:
+                            return
+                        self.suspect.pop(mac, None)
+                        if auto_restore and backup:
+                            done, failed = await self.hass.async_add_executor_job(
+                                core.restore_device, dev, backup, False, du, dp, wsec, wpass
+                            )
+                            restored.append(dev["name"])
+                            self._log_device_event(
+                                mac,
+                                "warn" if failed else "ok",
+                                "restore",
+                                f"Auto-restored from {backup['saved_at']} ({len(done)} ok, {len(failed)} warnings)",
+                            )
+                            await self._notify(
+                                "Shelly restored",
+                                f"{dev['name']} ({dev.get('area') or '-'}) came back factory-reset and was "
+                                f"restored from {backup['saved_at']}: {len(done)} steps ok"
+                                + (f", to check: {'; '.join(failed)}" if failed else "."),
+                            )
+                            if failed:
+                                errors.extend(f"{dev['name']}: {f}" for f in failed)
+                        elif backup:
+                            await self._notify(
+                                "Shelly factory-reset detected",
+                                f"{dev['name']} lost its configuration. Backup from {backup['saved_at']} is ready.",
+                            )
+                        return
+
+                    self.suspect.pop(mac, None)
+                    ch: list[Any] = []
+                    if harden:
+                        try:
+                            ch = await self.hass.async_add_executor_job(core.harden_device, dev, cur, du, dp)
+                            if ch:
+                                hardened.append(f"{dev['name']}: {ch}")
+                                self._log_device_event(mac, "info", "harden", f"Applied hardening: {ch}")
+                        except Exception as e:
+                            errors.append(f"{dev['name']} harden: {e}")
+                            self._log_device_event(mac, "warn", "harden", f"Hardening error: {str(e)[:120]}")
+
+                    try:
+                        final = (
+                            await self.hass.async_add_executor_job(core.fetch_device, dev, du, dp)
+                            if ch
+                            else cur
+                        )
+                        changed = await self.hass.async_add_executor_job(
+                            core.write_backup, self.backup_dir, mac, final, keep
+                        )
+                        bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
+                        saved += 1
+                        if changed or backup is None:
+                            self._log_device_event(
+                                mac,
+                                "ok",
+                                "backup",
+                                f"Backup saved (snapshot #{(final.get('digest') or '')[:8]})",
+                            )
+                        if core.reset_by_input_enabled(final):
+                            risky.append(dev["name"])
+                        self.device_table[mac] = core.build_device_row(
+                            mac, dev, cur=final, backup=final, online=True, meta=meta, backup_count=bcount
+                        )
+                    except Exception as e:
+                        errors.append(f"{dev['name']} backup: {e}")
+                        self._log_device_event(mac, "err", "backup", f"Backup write failed: {str(e)[:120]}")
+                        self.device_table[mac] = core.build_device_row(
+                            mac, dev, cur=cur, backup=backup, online=True, err=str(e), meta=meta, backup_count=bcount
+                        )
+
+            await asyncio.gather(*(_check_one(mac, dev) for mac, dev in ordered_inv))
 
             for stale in [
                 m for m in list(self.device_table)
@@ -655,6 +723,8 @@ class ShellyGuardManager:
 
         cur, dev, err_msg = await self._fetch_single_with_re(m, dev, inv, du, dp)
         if cur is None:
+            self._log_device_event(m, "err", "offline", f"Single check failed: {err_msg}")
+            await self._save_metadata()
             self.device_table[m] = core.build_device_row(
                 m, dev, cur=None, backup=backup, online=False, err=err_msg, meta=meta, backup_count=bcount
             )
@@ -698,6 +768,12 @@ class ShellyGuardManager:
         except Exception as e:
             _LOGGER.warning("[shelly_guard] single backup %s: %s", dev["name"], e)
 
+        self._log_device_event(
+            m,
+            "ok",
+            "check",
+            f"Check ok — backup {'updated' if changed else 'verified'} (#{(cur.get('digest') or '')[:8]})",
+        )
         self.device_table[m] = core.build_device_row(
             m, dev, cur=cur, backup=cur, online=True, meta=meta, backup_count=bcount
         )
@@ -733,6 +809,8 @@ class ShellyGuardManager:
 
         cur, dev, err_msg = await self._fetch_single_with_re(m, dev, inv, du, dp)
         if cur is None:
+            self._log_device_event(m, "err", "offline", f"Single check failed: {err_msg}")
+            await self._save_metadata()
             self.device_table[m] = core.build_device_row(
                 m, dev, cur=None, backup=backup, online=False, err=err_msg, meta=meta, backup_count=bcount
             )
@@ -766,6 +844,12 @@ class ShellyGuardManager:
             return {"ok": False, "mac": m, "name": dev["name"], "error": str(e)}
 
         now_iso = datetime.datetime.now().isoformat(timespec="seconds")
+        self._log_device_event(
+            m,
+            "ok",
+            "backup",
+            f"Backup Now — {'new snapshot saved' if changed else 'verified'} (#{(cur.get('digest') or '')[:8]})",
+        )
         self.device_table[m] = core.build_device_row(
             m, dev, cur=cur, backup=cur, online=True, meta=meta, backup_count=bcount
         )
@@ -1299,14 +1383,23 @@ class ShellyGuardManager:
                                 core.fetch_device_config, dev, du, dp, 4
                             )
                         except Exception as err:
+                            err_short = f"{type(err).__name__}: {str(err)[:110]}"
                             failed.append(
                                 {
                                     "mac": mac,
                                     "name": dev["name"],
-                                    "detail": f"Offline / unreachable ({type(err).__name__})",
+                                    "detail": f"Offline / unreachable ({err_short})",
                                 }
                             )
+                            self._log_device_event(mac, "err", "offline", f"Global {key} unreachable: {err_short}")
+                            if mac in self.device_table:
+                                self.device_table[mac]["online"] = False
+                                self.device_table[mac]["error"] = err_short[:120]
                             return
+
+                        if mac in self.device_table:
+                            self.device_table[mac]["online"] = True
+                            self.device_table[mac]["error"] = ""
 
                         try:
                             res = await self.hass.async_add_executor_job(
@@ -1320,13 +1413,15 @@ class ShellyGuardManager:
                                 dp,
                             )
                         except Exception as err:
+                            err_short = str(err)[:160]
                             failed.append(
                                 {
                                     "mac": mac,
                                     "name": dev["name"],
-                                    "detail": str(err)[:160],
+                                    "detail": err_short,
                                 }
                             )
+                            self._log_device_event(mac, "err", "global", f"Global {key}={norm_val} error: {err_short}")
                             return
 
                         st = res.get("status")
@@ -1339,6 +1434,12 @@ class ShellyGuardManager:
                         if st in ("updated", "would_update"):
                             updated.append(item)
                             if st == "updated":
+                                self._log_device_event(
+                                    mac,
+                                    "ok",
+                                    "global",
+                                    f"Global {key}: {item['detail']}" + (" (rebooted)" if item["rebooted"] else ""),
+                                )
                                 if not res.get("rebooted"):
                                     try:
                                         cur2 = await self.hass.async_add_executor_job(core.fetch_device, dev, du, dp)
@@ -1399,6 +1500,13 @@ class ShellyGuardManager:
                     self.status["last_global_apply"] = (
                         f"{key}={norm_val} ({len(updated)} updated) @ {datetime.datetime.now().strftime('%H:%M:%S')}"
                     )
+                # Keep status.offline in sync with live device_table reachability
+                self.status["offline"] = [
+                    f"{r['name']}: {r.get('error') or 'offline'}"
+                    for r in self.device_table.values()
+                    if r.get("lifecycle") == "active" and not r.get("online", True)
+                ]
+                await self._save_metadata()
             except Exception as err:
                 _LOGGER.exception("[shelly_guard] async_apply_global_setting failed")
                 job["ok"] = False

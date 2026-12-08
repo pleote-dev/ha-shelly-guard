@@ -836,6 +836,7 @@ def build_device_row(
         "vendor": m.get("vendor") or "",
         "invoice_number": m.get("invoice_number") or "",
         "notes": m.get("notes") or "",
+        "events": list(m.get("events") or [])[-30:],
         **w,
     }
 

@@ -125,6 +125,8 @@ const SG_TRANSLATIONS = {
     restore_done_header: "Restore completed: {ok} steps applied{warn}.",
     restore_warn_suffix: ", {n} warning(s)",
     sec_warranty: "Warranty, Invoice & Notes",
+    sec_logs: "Recent Device Logs",
+    logs_empty: "No events recorded yet for this device.",
     btn_today: "Today",
     modal_warranty_valid: "Valid until <strong>{date}</strong> ({detail})",
     modal_days_left: "{n} days left",
@@ -340,6 +342,8 @@ const SG_TRANSLATIONS = {
     restore_done_header: "Restauro concluído: {ok} passos aplicados{warn}.",
     restore_warn_suffix: ", {n} aviso(s)",
     sec_warranty: "Garantia, Fatura & Notas",
+    sec_logs: "Últimos Logs do Dispositivo",
+    logs_empty: "Sem eventos registados ainda para este dispositivo.",
     btn_today: "Hoje",
     modal_warranty_valid: "Válida até <strong>{date}</strong> ({detail})",
     modal_days_left: "faltam {n} dias",
@@ -835,10 +839,28 @@ class ShellyGuardPanel extends HTMLElement {
           }
         }
       } else if (this._modal && this._modal.type === "global") {
-        this._captureModalDraft();
         this._modal.busySetting = job.setting;
         this._modal.result = job;
-        this._renderModal();
+        const slot = this.shadowRoot?.getElementById("gs-status-slot");
+        if (slot) {
+          const done = Number(job.done || 0);
+          const total = Math.max(1, Number(job.total || 1));
+          const pct = Math.min(100, Math.round((done / total) * 100));
+          slot.innerHTML = `
+            <div class="ops-alert ok" style="margin-top:10px">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+                <ha-icon icon="mdi:loading" class="spin" style="--mdc-icon-size:16px"></ha-icon>
+                <strong>${this._esc(this._t("global_progress", { done, total }))}</strong>
+              </div>
+              <div style="height:6px;border-radius:4px;background:rgba(255,255,255,0.12);overflow:hidden">
+                <div style="height:100%;width:${pct}%;background:var(--primary-color,#03a9f4);transition:width 0.25s"></div>
+              </div>
+            </div>
+          `;
+        } else {
+          this._captureModalDraft();
+          this._renderModal();
+        }
       }
     }, 1200);
   }
@@ -1129,6 +1151,31 @@ class ShellyGuardPanel extends HTMLElement {
           font-size: 0.84rem;
         }
         .gs-ctrl .btn { white-space: nowrap; }
+        .gs-sticky-head {
+          position: sticky; top: -20px; z-index: 4;
+          margin: -20px -22px 14px; padding: 16px 22px 12px;
+          background: var(--card-background-color, #1e1e1e);
+          border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.12));
+        }
+        .dev-logs {
+          max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+          padding: 8px 10px; border-radius: 10px;
+          background: rgba(0,0,0,0.22); border: 1px solid var(--divider-color, rgba(255,255,255,0.08));
+          font-size: 0.78rem;
+        }
+        .dev-log-row { display: flex; align-items: baseline; gap: 7px; line-height: 1.35; }
+        .dev-log-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; margin-top: 4px; }
+        .dev-log-dot.ok { background: var(--success-color, #4caf50); }
+        .dev-log-dot.info { background: var(--primary-color, #03a9f4); }
+        .dev-log-dot.warn { background: var(--warning-color, #ff9800); }
+        .dev-log-dot.err { background: var(--error-color, #f44336); }
+        .dev-log-ts { color: var(--secondary-text-color, #9e9e9e); font-family: monospace; font-size: 0.73rem; white-space: nowrap; }
+        .dev-log-tag {
+          font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.03em;
+          padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,0.08);
+          color: var(--secondary-text-color, #ccc); white-space: nowrap;
+        }
+        .dev-log-msg { color: var(--primary-text-color, #e5e5e5); word-break: break-word; }
 
         .toast {
           position: fixed; bottom: 20px; right: 20px; z-index: 1100;
@@ -1530,6 +1577,9 @@ class ShellyGuardPanel extends HTMLElement {
     }
 
     const devs = this._getEnrichedDevices();
+    const prevScroll = bg.querySelector(".modal")?.scrollTop || 0;
+    const prevType = this._lastModalType;
+    this._lastModalType = this._modal.type;
     bg.className = "modal-backdrop";
 
     if (this._modal.type === "meta") {
@@ -1792,6 +1842,26 @@ class ShellyGuardPanel extends HTMLElement {
           </div>
           ${fbHtml}
           ${restoreBoxHtml}
+
+          <div class="modal-section">
+            <div class="sec-title">${this._esc(this._t("sec_logs"))}</div>
+            ${
+              Array.isArray(d.events) && d.events.length
+                ? `<div class="dev-logs">${[...d.events]
+                    .reverse()
+                    .map((ev) => {
+                      const cnt = ev.count > 1 ? ` (×${ev.count})` : "";
+                      return `<div class="dev-log-row">
+                        <span class="dev-log-dot ${this._esc(ev.level || "info")}"></span>
+                        <span class="dev-log-ts">${this._esc((ev.ts || "").slice(5, 19))}</span>
+                        <span class="dev-log-tag">${this._esc(ev.event || "log")}</span>
+                        <span class="dev-log-msg">${this._esc((ev.msg || "") + cnt)}</span>
+                      </div>`;
+                    })
+                    .join("")}</div>`
+                : `<div class="modal-sub" style="margin-bottom:0">${this._esc(this._t("logs_empty"))}</div>`
+            }
+          </div>
 
           <div class="modal-section">
             <div class="sec-title">${this._esc(this._t("sec_warranty"))}</div>
@@ -2448,11 +2518,17 @@ class ShellyGuardPanel extends HTMLElement {
 
       bg.innerHTML = `
         <div class="modal wide">
-          <div class="modal-head">
-            <div>
-              <h2><ha-icon icon="mdi:tune-variant" style="--mdc-icon-size:22px;color:var(--primary-color,#03a9f4)"></ha-icon> ${this._esc(this._t("global_title"))}</h2>
-              <div class="modal-sub">${this._esc(this._t("global_sub"))}</div>
+          <div class="gs-sticky-head">
+            <div class="modal-head" style="align-items:center">
+              <div>
+                <h2><ha-icon icon="mdi:tune-variant" style="--mdc-icon-size:22px;color:var(--primary-color,#03a9f4)"></ha-icon> ${this._esc(this._t("global_title"))}</h2>
+                <div class="modal-sub" style="margin-bottom:0">${this._esc(this._t("global_sub"))}</div>
+              </div>
+              <button class="btn sm" id="gs-close" ${busyKey ? "disabled" : ""} style="flex:0 0 auto">
+                <ha-icon icon="mdi:close" style="--mdc-icon-size:16px"></ha-icon> ${this._esc(this._t("btn_close"))}
+              </button>
             </div>
+            <div id="gs-status-slot">${resHtml}</div>
           </div>
 
           <label class="gs-dry-bar">
@@ -2470,12 +2546,6 @@ class ShellyGuardPanel extends HTMLElement {
             <div class="gs-list">
               ${sysItems.map(rowHtml).join("")}
             </div>
-          </div>
-
-          ${resHtml}
-
-          <div class="modal-actions">
-            <button class="btn" id="gs-close" ${busyKey ? "disabled" : ""}>${this._esc(this._t("btn_close"))}</button>
           </div>
         </div>
       `;
@@ -2548,6 +2618,10 @@ class ShellyGuardPanel extends HTMLElement {
           }
         });
       });
+    }
+    if (prevType === this._modal?.type && prevScroll > 0) {
+      const mEl = bg.querySelector(".modal");
+      if (mEl) mEl.scrollTop = prevScroll;
     }
   }
 }
