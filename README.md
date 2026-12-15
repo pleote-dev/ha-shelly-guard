@@ -8,6 +8,8 @@
 
 # Shelly Guard — Custom Integration for Home Assistant (HACS)
 
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/pleote)
+
 **Shelly Guard** is a custom integration for **Home Assistant** (installable via **HACS** and configured 100% through the UI) that protects your **Shelly (Gen1, Gen2, Gen3, and Gen4)** devices against accidental factory resets and hardware failures, providing **versioned automatic backups**, **auto-restore**, **Range Extender support**, **warranty tracking**, and a **dedicated sidebar dashboard**.
 
 ---
@@ -97,6 +99,14 @@ Copy `custom_components/shelly_guard` into `/config/custom_components/shelly_gua
 * On Gen2/Pro Shellys, **Range Extender** uses NAT (`192.168.33.0/24`) and exposes each client on a dedicated port of the host Shelly (`http://<HOST_IP>:<mport>`).
 * To keep `mport` stable across reboots, set a **static IP** in `192.168.33.x` on the client Shelly and disable its own AP.
 * If a Shelly switches to a Range Extender (or its `mport` changes), Shelly Guard automatically discovers it via `WiFi.ListAPClients` and updates the Home Assistant config entry.
+
+---
+
+## ☕ Support this project
+
+If Shelly Guard saved your devices or helped you out, consider supporting ongoing development:
+
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/pleote)
 
 ---
 
