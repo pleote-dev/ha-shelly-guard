@@ -25,12 +25,12 @@
 * **Configuração 100% pela UI (HACS):** instalação via HACS e configuração direta em *Definições → Dispositivos e Serviços* (Config Flow e Opções traduzidos em Português e Inglês).
 * **Backup automático versionado:** guarda a configuração completa de todos os Shellys integrados no Home Assistant (nomes, perfis, relés/estores, ações, scripts, schedules, webhooks e KVS), criando uma nova versão apenas quando existe alteração.
 * **Hardening automático:** desativa o *factory reset* por interruptor/input (evita resets acidentais ao carregar 5× no interruptor) e garante que cada dispositivo tem nome definido.
-* **Deteção de Reset & Auto-Restore:** deteta dispositivos que voltaram em modo de fábrica e restaura automaticamente a configuração a partir do último backup (incluindo IP estático e autenticação).
+* **Deteção de Reset & Auto-Restore:** deteta dispositivos que voltaram em modo de fábrica (exigindo perda simultânea do nome e do marcador KVS `shelly_guard` em Gen2+ antes de restaurar automaticamente; em Gen1 notifica para restauro manual) e restaura a configuração a partir do último backup (incluindo IP estático e autenticação).
 * **Deteção de AP de reset via vizinhos:** se um Shelly ficar offline, pede aos Shellys Gen2+ vizinhos um `WiFi.Scan` e notifica qual o SSID de recuperação (`Shelly...`) e perto de que dispositivo está.
 * **Suporte completo a Range Extender (Gen2+/Pro):**
   * Respeita `host:port` (porta NAT `mport`) em todas as operações;
   * Consulta `WiFi.ListAPClients` nos Shellys com Range Extender ativo antes de disparar falsos alertas de reset;
-  * Atualiza automaticamente o `host` e `port` da integração Shelly no Home Assistant quando um dispositivo está ligado atrás de um Range Extender.
+  * Notifica o novo endereço `host:port` do Range Extender para que o possas aplicar através da opção Reconfigurar da integração Shelly no Home Assistant.
 * **Lista de Avariados & Assistente de Novos Shellys:**
   * Marca manualmente qualquer dispositivo como **Avariado** (preservando o último backup e os dados de fatura/garantia mesmo que seja removido do HA);
   * Sempre que entra **qualquer Shelly novo** no Home Assistant, abre um assistente que permite preencher logo **data de compra, garantia, loja, fatura e notas** e escolher se é um **dispositivo novo** (aplicando proteção e fazendo o primeiro backup) ou se vem **substituir um dispositivo da lista de Avariados/Offline** (restaurando automaticamente o backup no equipamento novo e arquivando o antigo como *Substituído*).
@@ -45,7 +45,7 @@
   * Servido diretamente pela integração via API autenticada (`/api/shelly_guard/state`), com tradução automática **Português / Inglês** consoante o idioma do utilizador no Home Assistant;
   * Atalhos no header para **Config. Globais**, **Reload**, **Backup All** e **Check Completo**;
   * KPIs clicáveis, filtros rápidos, pesquisa em tempo real, links diretos `http://host:port`, firmware atual com botão **Upgrade** (ativo apenas quando há atualização disponível) e botão **Check** individual.
-* **Integrações opcionais:** sincronização de nomes/áreas com **NetAlertX** (configurável nas Opções), auditoria de scripts/webhooks duplicados e gestão de reservas DHCP em routers **ASUS** (quando a integração `AsusRouter` está instalada).
+* **Integrações opcionais:** sincronização de nomes/áreas com **NetAlertX** (configurável nas Opções), auditoria de scripts/webhooks duplicados e gestão de reservas DHCP em routers **ASUS** (usando credenciais opcionais configuradas nas Opções).
 
 ---
 
@@ -96,7 +96,7 @@ Copia a pasta `custom_components/shelly_guard` para `/config/custom_components/s
 
 * Nos Shelly Gen2/Pro, o **Range Extender** usa NAT (`192.168.33.0/24`) e expõe cada cliente numa porta dedicada do Shelly host (`http://<IP_HOST>:<mport>`).
 * Para manter a porta `mport` estável após reinícios, recomenda-se definir um **IP estático** na sub-rede `192.168.33.x` no Shelly cliente e desativar o seu AP próprio.
-* Se um Shelly mudar de ligação direta para Range Extender (ou mudar de `mport`), o Shelly Guard deteta-o automaticamente via `WiFi.ListAPClients` e atualiza a entrada do Home Assistant.
+* Se um Shelly mudar de ligação direta para Range Extender (ou mudar de `mport`), o Shelly Guard deteta-o automaticamente via `WiFi.ListAPClients` e notifica-te com o novo `host:port` para o aplicares na opção Reconfigurar da integração Shelly.
 
 ---
 

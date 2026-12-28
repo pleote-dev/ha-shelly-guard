@@ -19,6 +19,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import core
 from .const import (
+    CONF_ASUS_ROUTER_PASSWORD,
+    CONF_ASUS_ROUTER_URL,
+    CONF_ASUS_ROUTER_USER,
     CONF_AUTO_RESTORE,
     CONF_BACKUP_DIR,
     CONF_HARDEN,
@@ -32,7 +35,6 @@ from .const import (
     CONF_SHELLY_PASSWORD,
     CONF_SHELLY_USER,
     CONF_WIFI_PASSWORD,
-    CONF_WIFI_SECRETS_FILE,
     DEFAULT_AUTO_RESTORE,
     DEFAULT_BACKUP_DIR,
     DEFAULT_HARDEN,
@@ -40,7 +42,6 @@ from .const import (
     DEFAULT_SCAN_DEVICES,
     DEFAULT_SCAN_EVERY_MIN,
     DEFAULT_SHELLY_USER,
-    DEFAULT_WIFI_SECRETS_FILE,
     SIGNAL_UPDATE,
 )
 
@@ -294,8 +295,8 @@ class ShellyGuardManager:
                 "update_entity": upd_eid,
                 "entry_id": entry.entry_id,
                 "state": str(entry.state),
-                "user": entry.data.get("username") or default_user,
-                "password": entry.data.get("password") or default_pass,
+                "user": default_user,
+                "password": default_pass,
             }
         return out
 
@@ -362,35 +363,28 @@ class ShellyGuardManager:
                     continue
                 dev = offline_map[cmac]
                 new_host, new_port = ext["host"], int(mport)
-                updated = False
-                try:
-                    entry = self.hass.config_entries.async_get_entry(dev["entry_id"])
-                    if entry and (
-                        entry.data.get("host") != new_host or int(entry.data.get("port") or 80) != new_port
-                    ):
-                        new_data = dict(entry.data)
-                        new_data["host"] = new_host
-                        new_data["port"] = new_port
-                        self.hass.config_entries.async_update_entry(entry, data=new_data)
-                        await self.hass.config_entries.async_reload(entry.entry_id)
-                        updated = True
-                except Exception as e:
-                    _LOGGER.error("[shelly_guard] update range-extender entry for %s: %s", dev["name"], e)
+                address_changed = (
+                    dev.get("host") != new_host or int(dev.get("port") or 80) != new_port
+                )
                 resolved[cmac] = {
                     "via": ext["name"],
                     "host": new_host,
                     "port": new_port,
                     "client_ip": c.get("ip"),
-                    "updated": updated,
+                    "address_changed": address_changed,
                 }
                 self.offline_runs.pop(cmac, None)
-                self.notified.pop(cmac, None)
-                if updated:
+                re_key = f"re:{new_host}:{new_port}"
+                if address_changed and self.notified.get(cmac) != re_key:
+                    self.notified[cmac] = re_key
                     await self._notify(
                         "Shelly via Range Extender",
                         f"{dev['name']} ({dev['area'] or '-'}) is connected via Range Extender "
-                        f"{ext['name']} ({new_host}:{new_port}). Home Assistant entry updated.",
+                        f"{ext['name']} at {new_host}:{new_port}. "
+                        f"Update its address using the Shelly integration's Reconfigure option in Home Assistant.",
                     )
+                elif not address_changed:
+                    self.notified.pop(cmac, None)
         return resolved
 
     async def _fetch_single_with_re(
@@ -493,7 +487,6 @@ class ShellyGuardManager:
             scan_every = int(self._cfg(CONF_SCAN_EVERY_MIN, DEFAULT_SCAN_EVERY_MIN)) * 60
             du = self._cfg(CONF_SHELLY_USER, DEFAULT_SHELLY_USER) or DEFAULT_SHELLY_USER
             dp = self._cfg(CONF_SHELLY_PASSWORD, "") or ""
-            wsec = self._cfg(CONF_WIFI_SECRETS_FILE, DEFAULT_WIFI_SECRETS_FILE) or ""
             wpass = self._cfg(CONF_WIFI_PASSWORD, "") or ""
 
             resets, restored, hardened, offline, errors, risky = [], [], [], [], [], []
@@ -576,11 +569,12 @@ class ShellyGuardManager:
                         if self.suspect[mac] < 2:
                             return
                         self.suspect.pop(mac, None)
-                        if auto_restore and backup:
+                        if auto_restore and backup and core.payload_can_auto_restore(cur, backup):
                             done, failed = await self.hass.async_add_executor_job(
-                                core.restore_device, dev, backup, False, du, dp, wsec, wpass
+                                core.restore_device, dev, backup, False, du, dp, wpass
                             )
                             restored.append(dev["name"])
+                            self.notified.pop(mac, None)
                             self._log_device_event(
                                 mac,
                                 "warn" if failed else "ok",
@@ -595,10 +589,12 @@ class ShellyGuardManager:
                             )
                             if failed:
                                 errors.extend(f"{dev['name']}: {f}" for f in failed)
-                        elif backup:
+                        elif backup and self.notified.get(mac) != "reset":
+                            self.notified[mac] = "reset"
                             await self._notify(
                                 "Shelly factory-reset detected",
-                                f"{dev['name']} lost its configuration. Backup from {backup['saved_at']} is ready.",
+                                f"{dev['name']} appears to have lost its configuration. "
+                                f"Backup from {backup['saved_at']} is ready to restore manually in Shelly Guard.",
                             )
                         return
 
@@ -1093,10 +1089,9 @@ class ShellyGuardManager:
             return {"ok": False, "error": f"no backup found for {bmac or m}"}
         du = self._cfg(CONF_SHELLY_USER, DEFAULT_SHELLY_USER) or DEFAULT_SHELLY_USER
         dp = self._cfg(CONF_SHELLY_PASSWORD, "") or ""
-        wsec = self._cfg(CONF_WIFI_SECRETS_FILE, DEFAULT_WIFI_SECRETS_FILE) or ""
         wpass = self._cfg(CONF_WIFI_PASSWORD, "") or ""
         done, failed = await self.hass.async_add_executor_job(
-            core.restore_device, dev, backup, dry_run, du, dp, wsec, wpass
+            core.restore_device, dev, backup, dry_run, du, dp, wpass
         )
         _LOGGER.warning(
             "[shelly_guard] restore %s (ver=%s) dry_run=%s: %d ok, %d issues",
@@ -1195,17 +1190,14 @@ class ShellyGuardManager:
         self._publish()
 
     async def async_router_dhcp(self, apply: bool = False) -> None:
-        ents = self.hass.config_entries.async_entries("asusrouter")
-        if not ents:
-            _LOGGER.error("[shelly_guard] no asusrouter integration configured")
+        base = str(self._cfg(CONF_ASUS_ROUTER_URL, "") or "").strip().rstrip("/")
+        user = str(self._cfg(CONF_ASUS_ROUTER_USER, "") or "").strip()
+        pw = str(self._cfg(CONF_ASUS_ROUTER_PASSWORD, "") or "")
+        if not (base and user and pw):
+            _LOGGER.error("[shelly_guard] ASUS router URL/username/password not configured in Shelly Guard options")
+            self.status["router_dhcp"] = {"error": "ASUS router credentials not configured in Shelly Guard options"}
+            self._publish()
             return
-        d = dict(ents[0].data)
-        d.update(dict(ents[0].options or {}))
-        host = d.get("host")
-        port = d.get("port") or (8443 if d.get("ssl") or d.get("use_ssl") else 80)
-        proto = "https" if (d.get("ssl") or d.get("use_ssl") or port in (443, 8443)) else "http"
-        base = f"{proto}://{host}:{port}"
-        user, pw = d.get("username", ""), d.get("password", "")
         cur = await self.hass.async_add_executor_job(core.asus_dhcp, base, user, pw)
         if cur.get("error"):
             self.status["router_dhcp"] = {"error": cur["error"], "base": base}

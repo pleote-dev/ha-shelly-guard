@@ -87,7 +87,7 @@ audit:
 
 router_dhcp:
   name: Sync ASUS router DHCP reservations
-  description: Compare Shelly IPs with ASUS router DHCP static reservations (requires AsusRouter integration). Skips Range Extender clients.
+  description: Compare Shelly IPs with ASUS router DHCP static reservations (requires ASUS router URL & credentials in Shelly Guard options). Skips Range Extender clients.
   fields:
     apply:
       name: Apply missing reservations

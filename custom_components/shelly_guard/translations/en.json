@@ -11,8 +11,8 @@
           "harden": "Disable factory reset from switch/input (harden)",
           "check_interval_min": "Check interval (minutes)",
           "notify_service": "Notification service (e.g. notify.mobile_app_phone)",
-          "shelly_user": "Fallback Shelly username",
-          "shelly_password": "Fallback Shelly password",
+          "shelly_user": "Shelly username",
+          "shelly_password": "Shelly password",
           "show_sidebar": "Show Shelly Guard panel in sidebar"
         }
       }
@@ -33,9 +33,12 @@
           "check_interval_min": "Check interval (minutes)",
           "scan_every_min": "Reset-AP scan cooldown (minutes)",
           "notify_service": "Notification service (e.g. notify.mobile_app_phone)",
-          "shelly_user": "Fallback Shelly username",
-          "shelly_password": "Fallback Shelly password",
+          "shelly_user": "Shelly username",
+          "shelly_password": "Shelly password",
           "wifi_password": "Wi-Fi password (optional, for Gen1 static IP restore)",
+          "asus_router_url": "ASUS router URL (optional, e.g. https://192.168.1.1:8443)",
+          "asus_router_user": "ASUS router username (optional)",
+          "asus_router_password": "ASUS router password (optional)",
           "netalertx_url": "NetAlertX URL (optional)",
           "netalertx_token": "NetAlertX API token (optional)",
           "show_sidebar": "Show Shelly Guard panel in sidebar"

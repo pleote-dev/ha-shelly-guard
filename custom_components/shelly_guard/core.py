@@ -132,24 +132,6 @@ def wifi_scan(
     return box.get("res"), box.get("err")
 
 
-def wifi_creds(
-    path: str,
-    ssid_key: str = "conf_ssid",
-    pass_key: str = "conf_ssidpass",
-    fallback_pass: str = "",
-) -> tuple[str | None, str]:
-    try:
-        import yaml
-
-        with open(path, encoding="utf-8") as f:
-            sec = yaml.safe_load(f) or {}
-        ssid = next((sec.get(k) for k in (ssid_key, "wifi_ssid", "ssid") if sec.get(k)), None)
-        pw = next((sec.get(k) for k in (pass_key, "wifi_password", "wifi_pass") if sec.get(k)), None)
-        return ssid, pw or fallback_pass
-    except Exception:
-        return None, fallback_pass
-
-
 def write_backup(backup_dir: str, mac: str, payload: dict[str, Any], keep: int) -> bool:
     """Write latest.json; keep a dated copy only when content changed."""
     d = os.path.join(backup_dir, mac)
@@ -715,12 +697,21 @@ def gen1_looks_factory(settings: dict[str, Any], backup_settings: dict[str, Any]
     return bool(backup_settings.get("name")) and not settings.get("name")
 
 
-def gen2_looks_factory(cfg: dict[str, Any], backup: dict[str, Any] | None) -> bool:
-    if not backup:
+def gen2_looks_factory(cur_wrap: dict[str, Any], backup_wrap: dict[str, Any] | None) -> bool:
+    """Return True only when both device name and shelly_guard KVS marker were lost."""
+    if not backup_wrap:
         return False
-    had_name = ((backup.get("config") or {}).get("sys") or {}).get("device", {}).get("name")
-    now_name = ((cfg or {}).get("sys") or {}).get("device", {}).get("name")
-    return bool(had_name) and not now_name
+    had_name = ((backup_wrap.get("config") or {}).get("sys") or {}).get("device", {}).get("name")
+    now_name = ((cur_wrap.get("config") or {}).get("sys") or {}).get("device", {}).get("name")
+    if not (bool(had_name) and not now_name):
+        return False
+    backup_kvs = backup_wrap.get("kvs")
+    cur_kvs = cur_wrap.get("kvs")
+    if not isinstance(backup_kvs, dict) or MARKER_KEY not in backup_kvs:
+        return False
+    if cur_wrap.get("kvs_ok") is False or not isinstance(cur_kvs, dict):
+        return False
+    return MARKER_KEY not in cur_kvs
 
 
 def payload_looks_factory(payload: dict[str, Any] | None, backup: dict[str, Any] | None) -> bool:
@@ -733,9 +724,18 @@ def payload_looks_factory(payload: dict[str, Any] | None, backup: dict[str, Any]
             (backup.get("config") or {}).get("settings"),
         )
     return gen2_looks_factory(
-        (payload.get("config") or {}).get("config") or {},
+        payload.get("config") or {},
         backup.get("config"),
     )
+
+
+def payload_can_auto_restore(payload: dict[str, Any] | None, backup: dict[str, Any] | None) -> bool:
+    """Auto-restore is only allowed when strong multi-signal evidence is present (Gen2+ name + KVS marker lost)."""
+    if not payload or not backup:
+        return False
+    if int(payload.get("gen") or 1) == 1:
+        return False
+    return payload_looks_factory(payload, backup)
 
 
 def classify_config(
@@ -879,6 +879,7 @@ def fetch_device(dev: dict[str, Any], default_user: str = "admin", default_pass:
         except Exception:
             pass
         schedules, webhooks, kvs = [], [], {}
+        kvs_ok = False
         try:
             schedules = (rpc(host, "Schedule.List", user=u, password=p) or {}).get("jobs", [])
         except Exception:
@@ -893,6 +894,7 @@ def fetch_device(dev: dict[str, Any], default_user: str = "admin", default_pass:
                 kvs = {i["key"]: {"value": i.get("value")} for i in raw_kvs}
             else:
                 kvs = raw_kvs
+            kvs_ok = True
         except Exception:
             pass
         cfg = {
@@ -902,6 +904,7 @@ def fetch_device(dev: dict[str, Any], default_user: str = "admin", default_pass:
             "schedules": schedules,
             "webhooks": webhooks,
             "kvs": kvs,
+            "kvs_ok": kvs_ok,
         }
     return {
         "mac": dev["mac"],
@@ -965,7 +968,6 @@ def restore_device(
     dry_run: bool = True,
     default_user: str = "admin",
     default_pass: str = "",
-    wifi_secrets_file: str = "",
     wifi_password: str = "",
 ) -> tuple[list[str], list[str]]:
     host, gen = dev_addr(dev), int(backup["gen"])
@@ -1002,9 +1004,10 @@ def restore_device(
             except Exception as e:
                 failed.append(f"reboot: {e}")
         if sta.get("ipv4_method") == "static" and sta.get("ip"):
-            home_ssid, wpass = wifi_creds(wifi_secrets_file, fallback_pass=wifi_password)
-            if not wpass:
+            if not wifi_password:
                 failed.append(f"static IP {sta['ip']} not set: no Wi-Fi password configured")
+            elif not sta.get("ssid"):
+                failed.append(f"static IP {sta['ip']} not set: backup has no Wi-Fi SSID")
             elif dry_run:
                 done.append(f"GET /settings/sta static {sta['ip']}")
             else:
@@ -1014,8 +1017,8 @@ def restore_device(
                         "/settings/sta",
                         {
                             "enabled": "true",
-                            "ssid": sta.get("ssid") or home_ssid,
-                            "key": wpass,
+                            "ssid": sta["ssid"],
+                            "key": wifi_password,
                             "ipv4_method": "static",
                             "ip": sta["ip"],
                             "netmask": sta.get("mask"),
@@ -1316,7 +1319,16 @@ def apply_global_setting_device(
             sta = (current.get("config", {}).get("settings") or {}).get("wifi_sta") or {}
             if sta.get("ipv4_method") != "static" or not sta.get("ip"):
                 return {"status": "skipped", "detail": "DHCP", "rebooted": False}
-            cur_val = str(sta.get("dns" if key == "dns" else "gw") or "").strip()
+            mask = str(sta.get("mask") or "").strip()
+            gw = str(sta.get("gw") or "").strip()
+            dns = str(sta.get("dns") or "").strip()
+            if not mask or (key != "gateway" and not gw) or (key != "dns" and not dns):
+                return {
+                    "status": "skipped",
+                    "detail": "Incomplete static network config (missing netmask/gateway/dns)",
+                    "rebooted": False,
+                }
+            cur_val = dns if key == "dns" else gw
             if cur_val == val:
                 return {"status": "already_ok", "detail": cur_val, "before": cur_val, "after": val, "rebooted": False}
             detail = f"{cur_val or '—'} → {val}"
@@ -1325,9 +1337,9 @@ def apply_global_setting_device(
             params: dict[str, Any] = {
                 "ipv4_method": "static",
                 "ip": sta["ip"],
-                "netmask": sta.get("mask") or "255.255.255.0",
-                "gateway": val if key == "gateway" else (sta.get("gw") or ""),
-                "dns": val if key == "dns" else (sta.get("dns") or ""),
+                "netmask": mask,
+                "gateway": val if key == "gateway" else gw,
+                "dns": val if key == "dns" else dns,
             }
             gen1_get(host, "/settings/sta", params, user=u, password=p)
             return {"status": "updated", "detail": detail, "before": cur_val, "after": val, "rebooted": False}
@@ -1339,8 +1351,16 @@ def apply_global_setting_device(
         net = eth if use_eth else sta
         if net.get("ipv4mode") != "static" or not net.get("ip"):
             return {"status": "skipped", "detail": "DHCP", "rebooted": False}
-        field = "nameserver" if key == "dns" else "gw"
-        cur_val = str(net.get(field) or "").strip()
+        mask = str(net.get("netmask") or "").strip()
+        gw = str(net.get("gw") or "").strip()
+        dns = str(net.get("nameserver") or "").strip()
+        if not mask or (key != "gateway" and not gw) or (key != "dns" and not dns):
+            return {
+                "status": "skipped",
+                "detail": "Incomplete static network config (missing netmask/gateway/dns)",
+                "rebooted": False,
+            }
+        cur_val = dns if key == "dns" else gw
         if cur_val == val:
             return {"status": "already_ok", "detail": cur_val, "before": cur_val, "after": val, "rebooted": False}
         detail = f"{cur_val or '—'} → {val}"
@@ -1349,9 +1369,9 @@ def apply_global_setting_device(
         new_net: dict[str, Any] = {
             "ipv4mode": "static",
             "ip": net["ip"],
-            "netmask": net.get("netmask"),
-            "gw": val if key == "gateway" else net.get("gw"),
-            "nameserver": val if key == "dns" else net.get("nameserver"),
+            "netmask": mask,
+            "gw": val if key == "gateway" else gw,
+            "nameserver": val if key == "dns" else dns,
         }
         if use_eth:
             new_net["enable"] = True

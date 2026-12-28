@@ -1,7 +1,7 @@
 """Constants for the Shelly Guard integration."""
 
 DOMAIN = "shelly_guard"
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 
 CONF_BACKUP_DIR = "backup_dir"
 CONF_KEEP_VERSIONS = "keep_versions"
@@ -12,7 +12,9 @@ CONF_NOTIFY_THREAD_ID = "notify_thread_id"
 CONF_SHELLY_USER = "shelly_user"
 CONF_SHELLY_PASSWORD = "shelly_password"
 CONF_WIFI_PASSWORD = "wifi_password"
-CONF_WIFI_SECRETS_FILE = "wifi_secrets_file"
+CONF_ASUS_ROUTER_URL = "asus_router_url"
+CONF_ASUS_ROUTER_USER = "asus_router_user"
+CONF_ASUS_ROUTER_PASSWORD = "asus_router_password"
 CONF_NETALERTX_URL = "netalertx_url"
 CONF_NETALERTX_TOKEN = "netalertx_token"
 CONF_CHECK_INTERVAL_MIN = "check_interval_min"
@@ -25,7 +27,6 @@ DEFAULT_KEEP_VERSIONS = 15
 DEFAULT_AUTO_RESTORE = True
 DEFAULT_HARDEN = True
 DEFAULT_SHELLY_USER = "admin"
-DEFAULT_WIFI_SECRETS_FILE = "/config/esphome/secrets.yaml"
 DEFAULT_CHECK_INTERVAL_MIN = 60
 DEFAULT_SCAN_EVERY_MIN = 60
 DEFAULT_SCAN_DEVICES = 8

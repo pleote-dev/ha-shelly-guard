@@ -9,11 +9,12 @@ from typing import Any
 
 from aiohttp import web
 from homeassistant.components import frontend, panel_custom
-from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http import HomeAssistantView, require_admin
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers.event import async_track_time_change, async_track_time_interval
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import (
     API_ACTION_PATH,
@@ -66,6 +67,7 @@ class ShellyGuardStateView(HomeAssistantView):
     name = "api:shelly_guard:state"
     requires_auth = True
 
+    @require_admin
     async def get(self, request: web.Request) -> web.Response:
         hass: HomeAssistant = request.app["hass"]
         data = hass.data.get(DOMAIN) or {}
@@ -82,6 +84,7 @@ class ShellyGuardBackupsView(HomeAssistantView):
     name = "api:shelly_guard:backups"
     requires_auth = True
 
+    @require_admin
     async def get(self, request: web.Request, mac: str) -> web.Response:
         hass: HomeAssistant = request.app["hass"]
         data = hass.data.get(DOMAIN) or {}
@@ -99,6 +102,7 @@ class ShellyGuardActionView(HomeAssistantView):
     name = "api:shelly_guard:action"
     requires_auth = True
 
+    @require_admin
     async def post(self, request: web.Request) -> web.Response:
         hass: HomeAssistant = request.app["hass"]
         data = hass.data.get(DOMAIN) or {}
@@ -196,7 +200,7 @@ async def _async_register_frontend(hass: HomeAssistant, show_sidebar: bool) -> N
                 sidebar_icon="mdi:shield-sync",
                 module_url=f"{STATIC_URL_PATH}/shelly-guard-panel.js?v={VERSION}",
                 embed_iframe=False,
-                require_admin=False,
+                require_admin=True,
             )
             domain_data["panel_registered"] = True
         except ValueError as err:
@@ -334,11 +338,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     response_services = {"check_device", "backup_device", "restore", "apply_global_setting"}
     for name, handler in services.items():
         if SupportsResponse is not None and name in response_services:
-            hass.services.async_register(
-                DOMAIN, name, handler, supports_response=SupportsResponse.OPTIONAL
+            async_register_admin_service(
+                hass, DOMAIN, name, handler, supports_response=SupportsResponse.OPTIONAL
             )
         else:
-            hass.services.async_register(DOMAIN, name, handler)
+            async_register_admin_service(hass, DOMAIN, name, handler)
 
     # Detect newly added Shelly devices immediately
     async def _on_device_reg_updated(event: Any) -> None:
@@ -356,9 +360,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry.data.get(CONF_CHECK_INTERVAL_MIN, DEFAULT_CHECK_INTERVAL_MIN),
         )
     )
+
+    async def _periodic_check(_now: Any) -> None:
+        await manager.async_check_all()
+
     unsub_interval = async_track_time_interval(
         hass,
-        lambda _now: hass.async_create_task(manager.async_check_all()),
+        _periodic_check,
         datetime.timedelta(minutes=max(1, interval_min)),
     )
 
@@ -369,7 +377,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     unsub_nightly = async_track_time_change(
         hass,
-        lambda _now: hass.async_create_task(_nightly(_now)),
+        _nightly,
         hour=4,
         minute=17,
         second=0,
@@ -380,12 +388,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     # Run an initial check once HA has finished starting
+    async def _on_ha_started(_evt: Any) -> None:
+        await manager.async_check_all()
+
     if hass.is_running:
         hass.async_create_task(manager.async_check_all())
     else:
         hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STARTED,
-            lambda _evt: hass.async_create_task(manager.async_check_all()),
+            _on_ha_started,
         )
 
     return True

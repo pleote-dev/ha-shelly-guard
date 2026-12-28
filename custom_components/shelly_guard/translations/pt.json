@@ -11,8 +11,8 @@
           "harden": "Desativar factory reset por interruptor/input",
           "check_interval_min": "Intervalo de verificação (minutos)",
           "notify_service": "Serviço de notificação (ex.: notify.mobile_app_telemovel)",
-          "shelly_user": "Utilizador Shelly por defeito",
-          "shelly_password": "Password Shelly por defeito",
+          "shelly_user": "Utilizador Shelly",
+          "shelly_password": "Password Shelly",
           "show_sidebar": "Mostrar painel Shelly Guard na barra lateral"
         }
       }
@@ -33,9 +33,12 @@
           "check_interval_min": "Intervalo de verificação (minutos)",
           "scan_every_min": "Intervalo mínimo entre scans de AP de reset (minutos)",
           "notify_service": "Serviço de notificação (ex.: notify.mobile_app_telemovel)",
-          "shelly_user": "Utilizador Shelly por defeito",
-          "shelly_password": "Password Shelly por defeito",
+          "shelly_user": "Utilizador Shelly",
+          "shelly_password": "Password Shelly",
           "wifi_password": "Password Wi-Fi (opcional, para restaurar IP estático em Gen1)",
+          "asus_router_url": "URL do router ASUS (opcional, ex.: https://192.168.1.1:8443)",
+          "asus_router_user": "Utilizador do router ASUS (opcional)",
+          "asus_router_password": "Password do router ASUS (opcional)",
           "netalertx_url": "URL do NetAlertX (opcional)",
           "netalertx_token": "Token API do NetAlertX (opcional)",
           "show_sidebar": "Mostrar painel Shelly Guard na barra lateral"

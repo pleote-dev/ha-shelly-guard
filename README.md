@@ -25,12 +25,12 @@
 * **100% UI-Configured (HACS):** Install via HACS and configure directly under *Settings → Devices & Services* (Config Flow & Options Flow, with English and Portuguese translations).
 * **Versioned Automatic Backups:** Backs up every Shelly device known to Home Assistant (full config, names, profiles, relays/covers, actions, scripts, schedules, webhooks, and KVS), keeping a new snapshot only when the configuration changes.
 * **Automatic Hardening:** Disables *factory reset from switch/input* (preventing accidental resets from toggling a wall switch 5×) and ensures every device has a configured name.
-* **Factory-Reset Detection & Auto-Restore:** Detects devices that return in factory-default state and automatically restores their full configuration from the latest backup (including static IP and authentication).
+* **Factory-Reset Detection & Auto-Restore:** Detects devices that return in factory-default state (requiring both missing device name and missing `shelly_guard` KVS marker on Gen2+ before auto-restoring; notifying you for manual restore on Gen1) and restores their full configuration from the latest backup (including static IP and authentication).
 * **Neighbor AP Scan for Reset Devices:** If a Shelly goes offline, asks nearby online Gen2+ Shellys to run `WiFi.Scan` and notifies you of its recovery SSID (`Shelly...`) and nearest neighbor.
 * **Full Range Extender Support (Gen2+/Pro):**
   * Uses `host:port` (NAT `mport`) across all operations;
   * Queries `WiFi.ListAPClients` on Range Extender hosts before raising false factory-reset alerts;
-  * Automatically updates the Home Assistant Shelly integration's `host` and `port` when a device connects through a Range Extender.
+  * Notifies you of the new Range Extender `host:port` so you can apply it with the Shelly integration's Reconfigure option in Home Assistant.
 * **Faulty List & New Device Onboarding Wizard:**
   * Manually mark any device as **Faulty** (preserving its latest backup and invoice/warranty details even if removed from HA);
   * Whenever **any new Shelly** joins Home Assistant, an onboarding modal lets you immediately fill in its **purchase date, warranty, store, invoice, and notes** while choosing whether it is a **brand-new device** (running initial hardening + backup) or a **replacement for a faulty/offline device** (automatically restoring the old device's backup onto the new hardware and archiving the old unit as *Replaced*).
@@ -45,7 +45,7 @@
   * Automatically served by the integration via an authenticated API (`/api/shelly_guard/state`) with automatic **English / Portuguese** UI localization following your Home Assistant user language;
   * Header shortcuts for **Global Settings**, **Reload**, **Backup All**, and **Full Check**;
   * Clickable KPIs, quick filters, live search, direct `http://host:port` links, firmware version & active **Upgrade** button (enabled only when an update is available), and per-device **Check** button.
-* **Optional Integrations:** Sync names/areas to **NetAlertX** (configured in Options), audit duplicate scripts/webhooks, and manage **ASUS Router** DHCP static reservations (when `AsusRouter` is installed).
+* **Optional Integrations:** Sync names/areas to **NetAlertX** (configured in Options), audit duplicate scripts/webhooks, and manage **ASUS Router** DHCP static reservations (using optional router credentials configured in Options).
 
 ---
 
@@ -96,7 +96,7 @@ Copy `custom_components/shelly_guard` into `/config/custom_components/shelly_gua
 
 * On Gen2/Pro Shellys, **Range Extender** uses NAT (`192.168.33.0/24`) and exposes each client on a dedicated port of the host Shelly (`http://<HOST_IP>:<mport>`).
 * To keep `mport` stable across reboots, set a **static IP** in `192.168.33.x` on the client Shelly and disable its own AP.
-* If a Shelly switches to a Range Extender (or its `mport` changes), Shelly Guard automatically discovers it via `WiFi.ListAPClients` and updates the Home Assistant config entry.
+* If a Shelly switches to a Range Extender (or its `mport` changes), Shelly Guard automatically discovers it via `WiFi.ListAPClients` and notifies you with the new `host:port` so you can update it via the Shelly integration's Reconfigure option.
 
 ---
 
