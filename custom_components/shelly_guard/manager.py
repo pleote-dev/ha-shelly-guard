@@ -1087,12 +1087,65 @@ class ShellyGuardManager:
         if not backup:
             _LOGGER.error("[shelly_guard] no backup for %s (version=%s)", bmac or m, version)
             return {"ok": False, "error": f"no backup found for {bmac or m}"}
+
+        # Pre-flight check: if the backup sets a static IP different from the device's current IP,
+        # verify that the target static IP is free on the local network before restoring.
+        ip_conflict_msg: str | None = None
+        target_static_ip = core.backup_static_ip(backup)
+        current_host_ip = str(dev.get("host") or "").strip()
+        if target_static_ip and target_static_ip != current_host_ip:
+            ha_holder = next(
+                (
+                    d
+                    for omac, d in inv.items()
+                    if omac != m
+                    and str(d.get("host") or "").strip() == target_static_ip
+                    and int(d.get("port") or 80) == 80
+                ),
+                None,
+            )
+            in_use, detail = await self.hass.async_add_executor_job(
+                core.check_ip_in_use, target_static_ip, m
+            )
+            other_active_ha = bool(
+                ha_holder
+                and ha_holder.get("mac") != bmac
+                and ((self.metadata.get(ha_holder["mac"]) or {}).get("lifecycle") or "active") == "active"
+            )
+            if in_use or other_active_ha:
+                who = detail
+                if ha_holder:
+                    ha_desc = f"HA Shelly '{ha_holder.get('name')}' ({ha_holder.get('mac')})"
+                    who = f"{ha_desc}; {detail}" if detail else ha_desc
+                ip_conflict_msg = (
+                    f"IP conflict: static IP {target_static_ip} in backup is already in use on the local network ({who}). "
+                    f"Free or reassign {target_static_ip} first before running a restore that changes the IP."
+                )
+                if not dry_run:
+                    _LOGGER.warning("[shelly_guard] restore aborted for %s: %s", dev.get("name") or m, ip_conflict_msg)
+                    self._log_device_event(m, "warn", "restore", ip_conflict_msg)
+                    await self._save_metadata()
+                    return {
+                        "ok": False,
+                        "dry_run": False,
+                        "mac": m,
+                        "name": dev.get("name") or m,
+                        "backup_mac": bmac or m,
+                        "version": version or "latest.json",
+                        "ip_conflict": target_static_ip,
+                        "error": ip_conflict_msg,
+                        "done": [],
+                        "failed": [ip_conflict_msg],
+                    }
+
         du = self._cfg(CONF_SHELLY_USER, DEFAULT_SHELLY_USER) or DEFAULT_SHELLY_USER
         dp = self._cfg(CONF_SHELLY_PASSWORD, "") or ""
         wpass = self._cfg(CONF_WIFI_PASSWORD, "") or ""
         done, failed = await self.hass.async_add_executor_job(
             core.restore_device, dev, backup, dry_run, du, dp, wpass
         )
+        if ip_conflict_msg:
+            failed.insert(0, ip_conflict_msg)
         _LOGGER.warning(
             "[shelly_guard] restore %s (ver=%s) dry_run=%s: %d ok, %d issues",
             dev["name"],

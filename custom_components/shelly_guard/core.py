@@ -10,6 +10,9 @@ import ipaddress
 import json
 import os
 import re as _re
+import socket
+import subprocess
+import sys
 import threading
 import time
 from typing import Any
@@ -962,6 +965,117 @@ def harden_device(
     return changes
 
 
+def _redact_secrets(text: str) -> str:
+    """Mask password/key query parameters so credentials are never leaked in error messages."""
+    s = _re.sub(r"(?i)(password|key|pass)=[^&\s'\"\\)]+", r"\1=***", str(text or ""))
+    return s
+
+
+def backup_static_ip(backup: dict[str, Any] | None) -> str | None:
+    """Return the static IPv4 address configured in a backup, if any."""
+    if not backup or not isinstance(backup, dict):
+        return None
+    gen = int(backup.get("gen") or 1)
+    cfg_wrap = backup.get("config") or {}
+    if gen == 1:
+        sta = (cfg_wrap.get("settings") or {}).get("wifi_sta") or {}
+        if sta.get("ipv4_method") == "static" and sta.get("ip"):
+            return str(sta["ip"]).strip()
+        return None
+    conf = cfg_wrap.get("config") or {}
+    eth = conf.get("eth") or {}
+    if eth.get("enable") and eth.get("ipv4mode") == "static" and eth.get("ip"):
+        return str(eth["ip"]).strip()
+    sta2 = (conf.get("wifi") or {}).get("sta") or {}
+    if sta2.get("ipv4mode") == "static" and sta2.get("ip"):
+        return str(sta2["ip"]).strip()
+    return None
+
+
+def _arp_mac_for_ip(ip: str) -> str | None:
+    """Read Linux /proc/net/arp to check if an IP has a live MAC entry."""
+    try:
+        with open("/proc/net/arp", encoding="utf-8") as f:
+            lines = f.readlines()[1:]
+        for line in lines:
+            parts = line.split()
+            if len(parts) >= 4 and parts[0] == ip:
+                flags, hw_mac = parts[2], parts[3]
+                if flags != "0x0" and hw_mac != "00:00:00:00:00:00":
+                    return norm_mac(hw_mac)
+    except Exception:
+        pass
+    return None
+
+
+def check_ip_in_use(target_ip: str, exclude_mac: str | None = None) -> tuple[bool, str]:
+    """Check whether target_ip is currently in use by another device on the local network."""
+    try:
+        ip = str(ipaddress.IPv4Address(str(target_ip).strip()))
+    except Exception:
+        return False, ""
+    excl = norm_mac(exclude_mac) if exclude_mac else None
+
+    # 1. Quick HTTP check on port 80 (/shelly identifies Shelly MACs directly)
+    try:
+        r = requests.get(f"http://{ip}/shelly", timeout=1.5)
+        try:
+            data = r.json()
+        except Exception:
+            data = None
+        if isinstance(data, dict) and data.get("mac"):
+            found_mac = norm_mac(data.get("mac"))
+            if excl and found_mac == excl:
+                return False, ""
+            model = data.get("model") or data.get("type") or "Shelly"
+            return True, f"{model} ({found_mac or data.get('mac')})"
+        return True, f"HTTP service on {ip}:80 (status {r.status_code})"
+    except requests.RequestException:
+        pass
+
+    # 2. Quick TCP probe on common local ports
+    for port in (443, 22, 8080, 554, 445):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.5)
+        try:
+            if s.connect_ex((ip, port)) == 0:
+                return True, f"active host listening on TCP/{port}"
+        except Exception:
+            pass
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+    # 3. Quick ICMP ping (populates ARP cache on Linux as well)
+    ping_flag = "-t" if sys.platform == "darwin" else "-W"
+    try:
+        proc = subprocess.run(
+            ["ping", "-c", "1", ping_flag, "1", ip],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2.5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            arp_mac = _arp_mac_for_ip(ip)
+            if excl and arp_mac == excl:
+                return False, ""
+            return True, f"host responding to ping" + (f" (MAC {arp_mac})" if arp_mac else "")
+    except Exception:
+        pass
+
+    # 4. Fallback: live ARP table entry on Linux
+    arp_mac = _arp_mac_for_ip(ip)
+    if arp_mac:
+        if excl and arp_mac == excl:
+            return False, ""
+        return True, f"ARP entry (MAC {arp_mac})"
+
+    return False, ""
+
+
 def restore_device(
     dev: dict[str, Any],
     backup: dict[str, Any],
@@ -976,6 +1090,19 @@ def restore_device(
     done: list[str] = []
     failed: list[str] = []
 
+    if not dry_run:
+        try:
+            if gen == 1:
+                gen1_get(host, "/shelly", timeout=4, user=u, password=p)
+            else:
+                rpc(host, "Shelly.GetDeviceInfo", timeout=4, user=u, password=p)
+        except Exception as e:
+            failed.append(
+                f"Target device {host} is unreachable ({_redact_secrets(str(e))}). "
+                f"Verify its current IP before restoring."
+            )
+            return done, failed
+
     if gen == 1:
         plan = gen1_restore_plan(backup["config"]["settings"], backup["config"].get("actions"))
         for path, params in plan:
@@ -988,13 +1115,13 @@ def restore_device(
                 if "mode" in params and len(params) == 1:
                     time.sleep(3)
             except Exception as e:
-                failed.append(f"{path}: {e}")
+                failed.append(f"{path}: {_redact_secrets(str(e))}")
         if not dry_run and p:
             try:
                 gen1_get(host, "/settings/login", {"enabled": "true", "username": u, "password": p}, user=u, password=p)
                 done.append("auth")
             except Exception as e:
-                failed.append(f"auth: {e}")
+                failed.append(f"auth: {_redact_secrets(str(e))}")
         sta = backup["config"]["settings"].get("wifi_sta") or {}
         if not dry_run and done:
             try:
@@ -1002,7 +1129,7 @@ def restore_device(
                 done.append("reboot")
                 time.sleep(25)
             except Exception as e:
-                failed.append(f"reboot: {e}")
+                failed.append(f"reboot: {_redact_secrets(str(e))}")
         if sta.get("ipv4_method") == "static" and sta.get("ip"):
             if not wifi_password:
                 failed.append(f"static IP {sta['ip']} not set: no Wi-Fi password configured")
@@ -1030,7 +1157,7 @@ def restore_device(
                     )
                     done.append(f"static IP {sta['ip']}")
                 except Exception as e:
-                    failed.append(f"static IP: {e}")
+                    failed.append(f"static IP: {_redact_secrets(str(e))}")
         rollers = backup["config"]["settings"].get("rollers") or []
         if not dry_run and any(r.get("positioning") for r in rollers):
             failed.append("roller: needs recalibration (/roller/0/calibrate)")
