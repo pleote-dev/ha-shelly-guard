@@ -1112,7 +1112,7 @@ def build_device_row(
         "backup_digest": (bk or {}).get("digest") or "",
         "backup_count": int(backup_count) if backup_count is not None else (1 if has_bk else 0),
         "backup_enabled": bool(m.get("backup_enabled", True)),
-        "auto_backup_on_change": bool(m.get("auto_backup_on_change", True)),
+        "auto_backup_on_change": bool(m.get("auto_backup_on_change", False)),
         "config_changed": bool(config_changed),
         "config_diff_count": int(config_diff_count),
         "config_diff_preview": list(config_diff_preview or [])[:5],

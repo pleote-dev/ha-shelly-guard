@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from aiohttp import web
+import voluptuous as vol
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import HomeAssistantView, require_admin
 from homeassistant.config_entries import ConfigEntry
@@ -371,13 +372,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "apply_global_setting": _svc_apply_global,
     }
     response_services = {"check_device", "backup_device", "restore", "apply_global_setting", "set_backup_flags"}
+    service_schema = vol.Schema({}, extra=vol.ALLOW_EXTRA)
     for name, handler in services.items():
         if SupportsResponse is not None and name in response_services:
             async_register_admin_service(
-                hass, DOMAIN, name, handler, supports_response=SupportsResponse.OPTIONAL
+                hass, DOMAIN, name, handler, schema=service_schema, supports_response=SupportsResponse.OPTIONAL
             )
         else:
-            async_register_admin_service(hass, DOMAIN, name, handler)
+            async_register_admin_service(hass, DOMAIN, name, handler, schema=service_schema)
 
     # Detect newly added Shelly devices immediately
     async def _on_device_reg_updated(event: Any) -> None:

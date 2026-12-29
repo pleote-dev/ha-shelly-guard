@@ -10,10 +10,14 @@ const SG_TRANSLATIONS = {
     btn_global_title: "Apply global settings (DNS, Gateway, anti-reset, NTP, etc.) to all devices",
     btn_reload: "Reload",
     btn_reload_title: "Reload Shelly Guard integration",
-    btn_backup: "Backup All",
-    btn_backup_title: "Back up all Shelly devices",
+    btn_backup: "Backup",
+    btn_backup_title: "Create/update backup for selected devices",
+    btn_restore_hdr: "Restore",
+    btn_restore_hdr_title: "Restore latest backup onto selected devices",
     btn_check_all: "Full Check",
-    btn_check_all_title: "Run full check on all devices",
+    btn_check_all_title: "Check all devices and detect differences since the last backup",
+    toast_select_first_backup: "Select one or more devices in the list first to run Backup.",
+    toast_select_first_restore: "Select one or more devices in the list first to run Restore.",
     toast_done: "Action completed",
     toast_error: "Error: {err}",
     toast_reloaded: "Shelly Guard reloaded",
@@ -215,12 +219,14 @@ const SG_TRANSLATIONS = {
     global_res_done: "Applied {label} = {val}: {upd} updated · {ok} already ok · {skip} skipped · {fail} offline/error",
     toast_global_done: "{label}: {upd} updated, {ok} already ok, {fail} errors",
     toast_global_dry: "Simulation ({label}): {upd} would update, {skip} skipped",
+    kpi_problems: "Problems / Diffs",
+    chip_problems: "Problems / Diffs ({n})",
     kpi_diffs: "Diffs",
     chip_diffs: "Diffs ({n})",
     badge_diff_n: "≠ {n} diff(s)",
     badge_diff_tip: "Configuration differs from backup — click to compare side by side",
     badge_bk_disabled: "Bk off",
-    badge_autobk_off: "Auto-bk off",
+    badge_autobk_on: "Auto-bk on",
     batch_selected: "{n} selected",
     batch_backup: "Update Backup",
     batch_restore: "Restore Backup",
@@ -265,10 +271,14 @@ const SG_TRANSLATIONS = {
     btn_global_title: "Alterar configurações globais (DNS, Gateway, anti-reset, NTP, etc.) para todos os dispositivos",
     btn_reload: "Reload",
     btn_reload_title: "Recarregar integração Shelly Guard",
-    btn_backup: "Backup All",
-    btn_backup_title: "Backup de todos os Shellys",
+    btn_backup: "Backup",
+    btn_backup_title: "Criar/atualizar backup dos dispositivos selecionados",
+    btn_restore_hdr: "Restore",
+    btn_restore_hdr_title: "Restaurar o último backup nos dispositivos selecionados",
     btn_check_all: "Check Completo",
-    btn_check_all_title: "Executar verificação completa",
+    btn_check_all_title: "Verificar todos os dispositivos e detetar diferenças desde o último backup",
+    toast_select_first_backup: "Seleciona primeiro um ou mais dispositivos na lista para fazer Backup.",
+    toast_select_first_restore: "Seleciona primeiro um ou mais dispositivos na lista para fazer Restore.",
     toast_done: "Ação executada",
     toast_error: "Erro: {err}",
     toast_reloaded: "Shelly Guard recarregado",
@@ -470,12 +480,14 @@ const SG_TRANSLATIONS = {
     global_res_done: "Aplicado {label} = {val}: {upd} atualizados · {ok} já conformes · {skip} ignorados · {fail} offline/erro",
     toast_global_done: "{label}: {upd} atualizados, {ok} já conformes, {fail} erros",
     toast_global_dry: "Simulação ({label}): {upd} a atualizar, {skip} ignorados",
+    kpi_problems: "Problemas / Dif.",
+    chip_problems: "Problemas / Dif. ({n})",
     kpi_diffs: "Diferenças",
     chip_diffs: "Com diferenças ({n})",
     badge_diff_n: "≠ {n} dif.",
     badge_diff_tip: "Configuração diferente do backup — clica para comparar lado a lado",
     badge_bk_disabled: "Bk off",
-    badge_autobk_off: "Auto-bk off",
+    badge_autobk_on: "Auto-bk ativo",
     batch_selected: "{n} selecionado(s)",
     batch_backup: "Atualizar Backup",
     batch_restore: "Restaurar Backup",
@@ -1313,8 +1325,11 @@ class ShellyGuardPanel extends HTMLElement {
             <button class="btn" id="btn-reload" title="${this._esc(this._t("btn_reload_title"))}">
               <ha-icon icon="mdi:reload"></ha-icon> ${this._esc(this._t("btn_reload"))}
             </button>
-            <button class="btn" id="btn-backup" title="${this._esc(this._t("btn_backup_title"))}">
+            <button class="btn ok-btn" id="btn-backup" title="${this._esc(this._t("btn_backup_title"))}">
               <ha-icon icon="mdi:content-save-all"></ha-icon> ${this._esc(this._t("btn_backup"))}
+            </button>
+            <button class="btn warn-btn" id="btn-restore-hdr" title="${this._esc(this._t("btn_restore_hdr_title"))}">
+              <ha-icon icon="mdi:backup-restore"></ha-icon> ${this._esc(this._t("btn_restore_hdr"))}
             </button>
             <button class="btn primary" id="btn-check" title="${this._esc(this._t("btn_check_all_title"))}">
               <ha-icon icon="mdi:shield-refresh"></ha-icon> ${this._esc(this._t("btn_check_all"))}
@@ -1350,9 +1365,36 @@ class ShellyGuardPanel extends HTMLElement {
     this.shadowRoot.getElementById("btn-reload").addEventListener("click", () =>
       this._call("reload", "shelly_guard", "reload", {}, this._t("toast_reloaded"))
     );
-    this.shadowRoot.getElementById("btn-backup").addEventListener("click", () =>
-      this._call("backup", "shelly_guard", "backup_all", {}, this._t("toast_backup_started"))
-    );
+    this.shadowRoot.getElementById("btn-backup").addEventListener("click", async () => {
+      const macs = [...this._selected];
+      if (!macs.length) {
+        this._showToast(this._t("toast_select_first_backup"), "err");
+        return;
+      }
+      if (!confirm(this._t("batch_confirm_backup", { n: macs.length }))) return;
+      const r = await this._callAction("batch_backup", { action: "batch_backup", macs }, (res) =>
+        this._t("batch_done_backup", { ok: res?.ok_count ?? 0, fail: res?.fail_count ?? 0 })
+      );
+      if (r) {
+        this._selected.clear();
+        this._renderBody();
+      }
+    });
+    this.shadowRoot.getElementById("btn-restore-hdr").addEventListener("click", async () => {
+      const macs = [...this._selected];
+      if (!macs.length) {
+        this._showToast(this._t("toast_select_first_restore"), "err");
+        return;
+      }
+      if (!confirm(this._t("batch_confirm_restore", { n: macs.length }))) return;
+      const r = await this._callAction("batch_restore", { action: "batch_restore", macs, dry_run: false }, (res) =>
+        this._t("batch_done_restore", { ok: res?.ok_count ?? 0, fail: res?.fail_count ?? 0 })
+      );
+      if (r) {
+        this._selected.clear();
+        this._renderBody();
+      }
+    });
     this.shadowRoot.getElementById("btn-check").addEventListener("click", () =>
       this._call("check", "shelly_guard", "check", {}, this._t("toast_check_started"))
     );
@@ -1434,9 +1476,11 @@ class ShellyGuardPanel extends HTMLElement {
 
     const btnReload = this.shadowRoot.getElementById("btn-reload");
     const btnBackup = this.shadowRoot.getElementById("btn-backup");
+    const btnRestoreHdr = this.shadowRoot.getElementById("btn-restore-hdr");
     const btnCheck = this.shadowRoot.getElementById("btn-check");
     if (btnReload) btnReload.disabled = Boolean(this._busy.reload);
-    if (btnBackup) btnBackup.disabled = Boolean(this._busy.backup);
+    if (btnBackup) btnBackup.disabled = Boolean(this._busy.batch_backup || this._busy.batch_restore);
+    if (btnRestoreHdr) btnRestoreHdr.disabled = Boolean(this._busy.batch_backup || this._busy.batch_restore);
     if (btnCheck) btnCheck.disabled = Boolean(this._busy.check);
 
     const activeDevs = devs.filter((d) => d.lifecycle !== "replaced");
@@ -1448,6 +1492,9 @@ class ShellyGuardPanel extends HTMLElement {
     const withBk = activeDevs.filter((d) => d.has_backup).length;
     const noBk = total - withBk;
     const diffCount = activeDevs.filter((d) => d.config_changed).length;
+    const isProblem = (d) =>
+      Boolean(d.config_changed || d.reset || d.lifecycle === "faulty" || (!d.online && d.lifecycle === "active") || d.error);
+    const problemCount = activeDevs.filter(isProblem).length;
     const upgrades = activeDevs.filter((d) => d.hasUpgrade).length;
     const reCount = activeDevs.filter((d) => d.isRE).length;
 
@@ -1455,9 +1502,10 @@ class ShellyGuardPanel extends HTMLElement {
     if (kpisEl) {
       const cards = [
         { id: "all", label: this._t("kpi_devices"), val: total, cls: "info" },
+        { id: "problems", label: this._t("kpi_problems"), val: problemCount, cls: problemCount ? "warn" : "ok" },
+        { id: "diffs", label: this._t("kpi_diffs"), val: diffCount, cls: diffCount ? "warn" : "ok" },
         { id: "online", label: this._t("kpi_online"), val: online, cls: "ok" },
         { id: "offline", label: this._t("kpi_offline"), val: offline, cls: offline ? "err" : "ok" },
-        { id: "diffs", label: this._t("kpi_diffs"), val: diffCount, cls: diffCount ? "warn" : "ok" },
         { id: "faulty", label: this._t("kpi_faulty"), val: faulty, cls: faulty ? "warn" : "ok" },
         { id: "nobackup", label: this._t("kpi_backups"), val: `${withBk}/${total}`, cls: noBk ? "warn" : "ok" },
         { id: "upgrade", label: this._t("kpi_upgrades"), val: upgrades, cls: upgrades ? "warn" : "ok" },
@@ -1484,6 +1532,7 @@ class ShellyGuardPanel extends HTMLElement {
     if (chipsEl) {
       const filters = [
         ["all", this._t("chip_all", { n: total })],
+        ["problems", this._t("chip_problems", { n: problemCount })],
         ["diffs", this._t("chip_diffs", { n: diffCount })],
         ["offline", this._t("chip_offline", { n: offline })],
         ["faulty", this._t("chip_faulty", { n: faulty })],
@@ -1513,6 +1562,7 @@ class ShellyGuardPanel extends HTMLElement {
         if (d.lifecycle === "replaced") return false;
         if (this._filter === "online" && !(d.online && d.lifecycle === "active")) return false;
         if (this._filter === "offline" && !(!d.online && d.lifecycle === "active")) return false;
+        if (this._filter === "problems" && !isProblem(d)) return false;
         if (this._filter === "diffs" && !d.config_changed) return false;
         if (this._filter === "faulty" && d.lifecycle !== "faulty") return false;
         if (this._filter === "upgrade" && !d.hasUpgrade) return false;
@@ -1614,8 +1664,8 @@ class ShellyGuardPanel extends HTMLElement {
         const flagBadge =
           d.backup_enabled === false
             ? ` <span class="badge flag-off">${this._esc(this._t("badge_bk_disabled"))}</span>`
-            : d.auto_backup_on_change === false
-            ? ` <span class="badge flag-off">${this._esc(this._t("badge_autobk_off"))}</span>`
+            : d.auto_backup_on_change === true
+            ? ` <span class="badge flag-off">${this._esc(this._t("badge_autobk_on"))}</span>`
             : "";
         const bkHtml =
           (d.has_backup
@@ -2068,7 +2118,7 @@ class ShellyGuardPanel extends HTMLElement {
               <span>${this._esc(this._t("lbl_bk_enabled"))}</span>
             </label>
             <label class="flag-toggle">
-              <input type="checkbox" id="m-flag-autobk" ${d.auto_backup_on_change !== false ? "checked" : ""} ${isReplaced || d.backup_enabled === false ? "disabled" : ""} />
+              <input type="checkbox" id="m-flag-autobk" ${d.auto_backup_on_change === true ? "checked" : ""} ${isReplaced || d.backup_enabled === false ? "disabled" : ""} />
               <span>${this._esc(this._t("lbl_auto_bk_change"))}</span>
             </label>
             <div class="flag-hint">${this._esc(this._t("bk_flags_hint"))}</div>

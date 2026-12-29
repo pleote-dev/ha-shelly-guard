@@ -104,12 +104,12 @@ class ShellyGuardManager:
             m["last_gen"] = int(dev["gen"])
         m.setdefault("lifecycle", "active")
         m.setdefault("backup_enabled", True)
-        m.setdefault("auto_backup_on_change", True)
+        m.setdefault("auto_backup_on_change", False)
         return m
 
     @staticmethod
     def _backup_flags(meta: dict[str, Any]) -> tuple[bool, bool]:
-        return bool(meta.get("backup_enabled", True)), bool(meta.get("auto_backup_on_change", True))
+        return bool(meta.get("backup_enabled", True)), bool(meta.get("auto_backup_on_change", False))
 
     async def _evaluate_auto_backup(
         self,
