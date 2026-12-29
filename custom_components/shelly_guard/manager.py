@@ -164,7 +164,17 @@ class ShellyGuardManager:
             }
 
         if not cfg_changed and not fw_changed:
+            pruned = await self.hass.async_add_executor_job(core.dedupe_auto_snapshots, self.backup_dir, mac)
             bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
+            kept_ts = (backup or {}).get("saved_at") or ""
+            kept_dg = ((backup or {}).get("digest") or "")[:8]
+            extra = f"; removed {pruned} duplicate(s)" if pruned else ""
+            self._log_device_event(
+                mac,
+                "info",
+                "backup",
+                f"No changes (FW {cur_fw or '?'}, #{kept_dg}) — kept oldest backup ({kept_ts}){extra}",
+            )
             return {
                 "saved": False,
                 "changed": False,
@@ -250,8 +260,13 @@ class ShellyGuardManager:
             m["events"] = evts
         ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         clean_msg = str(msg or "").strip()[:220]
-        # Avoid spamming consecutive identical offline errors; refresh timestamp instead
-        if evts and evts[-1].get("event") == event and evts[-1].get("msg") == clean_msg and event == "offline":
+        # Avoid spamming consecutive identical offline or unchanged-backup entries; refresh timestamp instead
+        if (
+            evts
+            and evts[-1].get("event") == event
+            and evts[-1].get("msg") == clean_msg
+            and event in ("offline", "backup")
+        ):
             evts[-1]["ts"] = ts
             evts[-1]["count"] = int(evts[-1].get("count") or 1) + 1
         else:

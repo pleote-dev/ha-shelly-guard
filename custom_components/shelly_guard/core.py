@@ -135,14 +135,49 @@ def wifi_scan(
     return box.get("res"), box.get("err")
 
 
-def _snapshot_fw_and_trigger(path: str) -> tuple[str, str]:
-    """Read (short_fw, trigger) from an existing snapshot file."""
+def _snapshot_meta(path: str) -> tuple[str, str, str, str]:
+    """Read (short_fw, trigger, digest, saved_at) from an existing snapshot file."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        return short_fw(data.get("fw")), str(data.get("trigger") or "auto")
+        fname = os.path.basename(path)
+        trig = str(data.get("trigger") or ("manual" if "_manual." in fname else "auto"))
+        return (
+            short_fw(data.get("fw")),
+            trig,
+            str(data.get("digest") or ""),
+            str(data.get("saved_at") or ""),
+        )
     except Exception:
-        return "", "auto"
+        return "", "auto", "", ""
+
+
+def dedupe_auto_snapshots(backup_dir: str, mac: str) -> int:
+    """Keep only the oldest automatic snapshot per (firmware_version, digest); never delete manual backups."""
+    d = os.path.join(backup_dir, mac)
+    if not os.path.isdir(d):
+        return 0
+    try:
+        snaps = sorted(x for x in os.listdir(d) if x[:2] == "20" and x.endswith(".json"))
+    except Exception:
+        return 0
+    seen: set[tuple[str, str]] = set()
+    removed = 0
+    for fn in snaps:
+        full = os.path.join(d, fn)
+        sfw, strig, sdig, _ts = _snapshot_meta(full)
+        if strig == "manual":
+            continue
+        key = (sfw, sdig)
+        if key in seen:
+            try:
+                os.remove(full)
+                removed += 1
+            except OSError:
+                pass
+        else:
+            seen.add(key)
+    return removed
 
 
 def write_backup(
@@ -153,8 +188,9 @@ def write_backup(
     manual: bool = False,
 ) -> bool:
     """Write latest.json and manage snapshots:
-    - Automatic backups keep at most 1 automatic snapshot per firmware version
-      (preserving previous firmware versions and all manual snapshots).
+    - Automatic backups keep only the oldest snapshot when (firmware_version, config) is unchanged,
+      and at most 1 automatic snapshot per firmware version (preserving previous firmware versions
+      and all manual snapshots).
     - Manual backups always create a dedicated dated snapshot.
     """
     d = os.path.join(backup_dir, mac)
@@ -176,44 +212,72 @@ def write_backup(
         except Exception:
             pass
 
-    payload["digest"] = digest
-    payload["trigger"] = trigger
-    tmp = f"{latest}.{os.getpid()}.{time.time_ns()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=1, sort_keys=True)
-    os.replace(tmp, latest)
-
-    changed = (digest != old_digest) or (fw_ver != old_fw)
     existing_snaps = sorted(x for x in os.listdir(d) if x[:2] == "20" and x.endswith(".json"))
-
     fw_slug = _re.sub(r"[^A-Za-z0-9._-]+", "", fw_ver)[:24] if fw_ver else "unknown"
 
-    if manual:
+    if not manual:
+        # Check existing automatic snapshots for this firmware version (oldest first)
+        same_fw_auto: list[tuple[str, str]] = []
+        for fn in existing_snaps:
+            sfw, strig, sdig, _ts = _snapshot_meta(os.path.join(d, fn))
+            if strig != "manual" and sfw == fw_ver:
+                same_fw_auto.append((fn, sdig))
+
+        # If an automatic snapshot for this firmware version ALREADY has the exact same config digest,
+        # keep the oldest matching file, remove any newer duplicates, and avoid rewriting latest.json.
+        matching = [fn for fn, sdig in same_fw_auto if sdig == digest]
+        if matching:
+            oldest_keep = matching[0]
+            for fn, _sdig in same_fw_auto:
+                if fn != oldest_keep:
+                    try:
+                        os.remove(os.path.join(d, fn))
+                    except OSError:
+                        pass
+            if not os.path.exists(latest) or old_digest != digest or old_fw != fw_ver:
+                # Point latest.json to the oldest matching snapshot contents
+                try:
+                    with open(os.path.join(d, oldest_keep), encoding="utf-8") as f:
+                        oldest_data = json.load(f)
+                    tmp = f"{latest}.{os.getpid()}.{time.time_ns()}.tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(oldest_data, f, indent=1, sort_keys=True)
+                    os.replace(tmp, latest)
+                except Exception:
+                    pass
+            return False
+
+        # Config changed on this FW version (or new FW version): replace older auto snapshots of same FW
+        payload["digest"] = digest
+        payload["trigger"] = trigger
+        tmp = f"{latest}.{os.getpid()}.{time.time_ns()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=1, sort_keys=True)
+        os.replace(tmp, latest)
+
+        for fn, _sdig in same_fw_auto:
+            try:
+                os.remove(os.path.join(d, fn))
+            except OSError:
+                pass
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        snap_name = f"{stamp}_{digest}_fw{fw_slug}.json"
+        with open(os.path.join(d, snap_name), "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=1, sort_keys=True)
+        changed = True
+    else:
+        payload["digest"] = digest
+        payload["trigger"] = trigger
+        tmp = f"{latest}.{os.getpid()}.{time.time_ns()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=1, sort_keys=True)
+        os.replace(tmp, latest)
+
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         snap_name = f"{stamp}_{digest}_fw{fw_slug}_manual.json"
         with open(os.path.join(d, snap_name), "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=1, sort_keys=True)
         changed = True
-    else:
-        # Automatic backup: keep at most 1 auto snapshot per firmware version
-        same_fw_auto: list[str] = []
-        for fn in existing_snaps:
-            sfw, strig = _snapshot_fw_and_trigger(os.path.join(d, fn))
-            if strig != "manual" and sfw == fw_ver:
-                same_fw_auto.append(fn)
-
-        need_new_snap = changed or not same_fw_auto
-        if need_new_snap:
-            for old_same in same_fw_auto:
-                try:
-                    os.remove(os.path.join(d, old_same))
-                except OSError:
-                    pass
-            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-            snap_name = f"{stamp}_{digest}_fw{fw_slug}.json"
-            with open(os.path.join(d, snap_name), "w", encoding="utf-8") as f:
-                json.dump(payload, f, indent=1, sort_keys=True)
-            changed = True
 
     versions = sorted(x for x in os.listdir(d) if x[:2] == "20" and x.endswith(".json"))
     if len(versions) > keep:
