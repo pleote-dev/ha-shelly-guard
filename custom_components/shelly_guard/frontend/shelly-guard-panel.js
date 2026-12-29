@@ -215,6 +215,44 @@ const SG_TRANSLATIONS = {
     global_res_done: "Applied {label} = {val}: {upd} updated · {ok} already ok · {skip} skipped · {fail} offline/error",
     toast_global_done: "{label}: {upd} updated, {ok} already ok, {fail} errors",
     toast_global_dry: "Simulation ({label}): {upd} would update, {skip} skipped",
+    kpi_diffs: "Diffs",
+    chip_diffs: "Diffs ({n})",
+    badge_diff_n: "≠ {n} diff(s)",
+    badge_diff_tip: "Configuration differs from backup — click to compare side by side",
+    badge_bk_disabled: "Bk off",
+    badge_autobk_off: "Auto-bk off",
+    batch_selected: "{n} selected",
+    batch_backup: "Update Backup",
+    batch_restore: "Restore Backup",
+    batch_clear: "Clear",
+    batch_confirm_backup: "Create a manual backup for {n} selected device(s)?",
+    batch_confirm_restore: "Restore latest backup onto {n} selected device(s)? Devices may reboot.",
+    batch_done_backup: "Batch backup done: {ok} ok, {fail} errors",
+    batch_done_restore: "Batch restore done: {ok} ok, {fail} warnings/errors",
+    sec_bk_flags: "Per-Device Backup Policy",
+    lbl_bk_enabled: "Allow backups for this device",
+    lbl_auto_bk_change: "Auto-backup when configuration changes",
+    bk_flags_hint: "Firmware-only upgrades always keep the previous version backup and create 1 automatic backup for the new version. Extra snapshots for the same version are created manually via Backup Now.",
+    toast_flags_saved: "Backup policy updated for {name}",
+    btn_compare: "Compare",
+    btn_compare_title: "Compare configurable settings side by side between backups or live device",
+    tag_auto: "Auto",
+    tag_manual: "Manual",
+    cmp_title: "Compare Configuration",
+    cmp_left: "Left (Base)",
+    cmp_right: "Right (Compare with)",
+    cmp_live_opt: "Live device (current)",
+    cmp_only_diffs: "Show only differences",
+    cmp_loading: "Loading comparison...",
+    cmp_summary: "{diff} difference(s) across {total} configurable fields",
+    cmp_no_diffs: "No configuration differences found between the selected versions.",
+    cmp_th_field: "Setting",
+    cmp_th_left: "Left",
+    cmp_th_right: "Right",
+    cmp_btn_save_live: "Save Live as Backup",
+    cmp_btn_restore_left: "Restore Left Backup",
+    msg_check_diff_flagged: "Check done — {n} difference(s) vs backup (auto-backup on change is disabled).",
+    msg_check_bk_disabled: "Check done — backups are disabled for this device.",
   },
   pt: {
     loading: "A carregar estado...",
@@ -432,6 +470,44 @@ const SG_TRANSLATIONS = {
     global_res_done: "Aplicado {label} = {val}: {upd} atualizados · {ok} já conformes · {skip} ignorados · {fail} offline/erro",
     toast_global_done: "{label}: {upd} atualizados, {ok} já conformes, {fail} erros",
     toast_global_dry: "Simulação ({label}): {upd} a atualizar, {skip} ignorados",
+    kpi_diffs: "Diferenças",
+    chip_diffs: "Com diferenças ({n})",
+    badge_diff_n: "≠ {n} dif.",
+    badge_diff_tip: "Configuração diferente do backup — clica para comparar lado a lado",
+    badge_bk_disabled: "Bk off",
+    badge_autobk_off: "Auto-bk off",
+    batch_selected: "{n} selecionado(s)",
+    batch_backup: "Atualizar Backup",
+    batch_restore: "Restaurar Backup",
+    batch_clear: "Limpar",
+    batch_confirm_backup: "Criar backup manual para {n} dispositivo(s) selecionado(s)?",
+    batch_confirm_restore: "Restaurar o último backup em {n} dispositivo(s) selecionado(s)? Os dispositivos podem reiniciar.",
+    batch_done_backup: "Backup em lote concluído: {ok} ok, {fail} erros",
+    batch_done_restore: "Restauro em lote concluído: {ok} ok, {fail} avisos/erros",
+    sec_bk_flags: "Política de Backup do Dispositivo",
+    lbl_bk_enabled: "Permitir backups neste dispositivo",
+    lbl_auto_bk_change: "Backup automático ao detetar alterações de configuração",
+    bk_flags_hint: "Upgrades apenas de firmware mantêm sempre o backup da versão anterior e criam 1 backup automático na nova versão. Backups extra na mesma versão têm de ser manuais (Backup Now).",
+    toast_flags_saved: "Política de backup atualizada para {name}",
+    btn_compare: "Comparar",
+    btn_compare_title: "Comparar campos configuráveis lado a lado entre backups ou com o estado atual",
+    tag_auto: "Auto",
+    tag_manual: "Manual",
+    cmp_title: "Comparar Configurações",
+    cmp_left: "Esquerda (Base)",
+    cmp_right: "Direita (Comparar com)",
+    cmp_live_opt: "Dispositivo atual (Live)",
+    cmp_only_diffs: "Mostrar apenas diferenças",
+    cmp_loading: "A carregar comparação...",
+    cmp_summary: "{diff} diferença(s) em {total} campos configuráveis",
+    cmp_no_diffs: "Sem diferenças de configuração entre as versões selecionadas.",
+    cmp_th_field: "Campo",
+    cmp_th_left: "Esquerda",
+    cmp_th_right: "Direita",
+    cmp_btn_save_live: "Guardar Atual como Backup",
+    cmp_btn_restore_left: "Restaurar Backup da Esquerda",
+    msg_check_diff_flagged: "Check concluído — {n} diferença(s) face ao backup (backup automático em alterações desativado).",
+    msg_check_bk_disabled: "Check concluído — backups desativados para este dispositivo.",
   },
 };
 
@@ -454,6 +530,7 @@ class ShellyGuardPanel extends HTMLElement {
     this._rendered = false;
     this._modal = null;
     this._backupsCache = {};
+    this._selected = new Set();
     this._seenPending = new Set();
     this._globalPollTimer = null;
     this._lastNotifiedJobId = null;
@@ -1177,6 +1254,36 @@ class ShellyGuardPanel extends HTMLElement {
         }
         .dev-log-msg { color: var(--primary-text-color, #e5e5e5); word-break: break-word; }
 
+        .batch-bar {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+          gap: 10px; margin-bottom: 12px; padding: 10px 14px; border-radius: 10px;
+          background: rgba(3, 169, 244, 0.12); border: 1px solid var(--primary-color, #03a9f4);
+        }
+        .batch-bar.hidden { display: none; }
+        .batch-count { font-weight: 600; font-size: 0.88rem; }
+        .batch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        .sg-chk { width: 16px; height: 16px; cursor: pointer; accent-color: var(--primary-color, #03a9f4); }
+        .badge.diff { background: rgba(255, 152, 0, 0.22); color: var(--warning-color, #ff9800); border: 1px solid rgba(255, 152, 0, 0.45); }
+        .badge.flag-off { background: rgba(158, 158, 158, 0.16); color: var(--secondary-text-color, #aaa); font-size: 0.7rem; }
+        .flags-box {
+          margin: 10px 0 4px; padding: 10px 12px; border-radius: 10px;
+          background: var(--secondary-background-color, rgba(255,255,255,0.03));
+          border: 1px solid var(--divider-color, rgba(255,255,255,0.08));
+          display: flex; flex-direction: column; gap: 8px;
+        }
+        .flag-toggle { display: flex; align-items: center; gap: 9px; font-size: 0.85rem; cursor: pointer; }
+        .flag-toggle input { width: 16px; height: 16px; accent-color: var(--primary-color, #03a9f4); }
+        .flag-hint { font-size: 0.75rem; color: var(--secondary-text-color, #9e9e9e); line-height: 1.35; }
+        .modal.wide { max-width: 920px; width: 96vw; }
+        .cmp-table-wrap { max-height: 52vh; overflow: auto; border: 1px solid var(--divider-color, rgba(255,255,255,0.1)); border-radius: 8px; margin-top: 10px; }
+        .cmp-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+        .cmp-table th { position: sticky; top: 0; background: var(--card-background-color, #1e1e1e); padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.14)); z-index: 1; }
+        .cmp-table td { padding: 6px 10px; border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.06)); vertical-align: top; word-break: break-word; font-family: monospace; font-size: 0.78rem; }
+        .cmp-table td.cmp-key { font-family: inherit; font-weight: 500; color: var(--primary-text-color, #eee); width: 32%; }
+        .cmp-table tr.cmp-diff { background: rgba(255, 152, 0, 0.11); }
+        .cmp-table tr.cmp-diff td.cmp-left { color: var(--error-color, #ef9a9a); }
+        .cmp-table tr.cmp-diff td.cmp-right { color: var(--success-color, #81c784); }
+
         .toast {
           position: fixed; bottom: 20px; right: 20px; z-index: 1100;
           padding: 10px 16px; border-radius: 10px; font-size: 0.86rem; font-weight: 500;
@@ -1222,6 +1329,8 @@ class ShellyGuardPanel extends HTMLElement {
           <input class="search" id="sg-search" type="search" value="${this._esc(this._search)}" placeholder="${this._esc(this._t("search_placeholder"))}" />
           <div class="chips" id="sg-chips"></div>
         </div>
+
+        <div class="batch-bar hidden" id="sg-batch"></div>
 
         <div class="table-card">
           <div class="table-scroll" id="sg-table"></div>
@@ -1338,6 +1447,7 @@ class ShellyGuardPanel extends HTMLElement {
     const replaced = devs.filter((d) => d.lifecycle === "replaced").length;
     const withBk = activeDevs.filter((d) => d.has_backup).length;
     const noBk = total - withBk;
+    const diffCount = activeDevs.filter((d) => d.config_changed).length;
     const upgrades = activeDevs.filter((d) => d.hasUpgrade).length;
     const reCount = activeDevs.filter((d) => d.isRE).length;
 
@@ -1347,6 +1457,7 @@ class ShellyGuardPanel extends HTMLElement {
         { id: "all", label: this._t("kpi_devices"), val: total, cls: "info" },
         { id: "online", label: this._t("kpi_online"), val: online, cls: "ok" },
         { id: "offline", label: this._t("kpi_offline"), val: offline, cls: offline ? "err" : "ok" },
+        { id: "diffs", label: this._t("kpi_diffs"), val: diffCount, cls: diffCount ? "warn" : "ok" },
         { id: "faulty", label: this._t("kpi_faulty"), val: faulty, cls: faulty ? "warn" : "ok" },
         { id: "nobackup", label: this._t("kpi_backups"), val: `${withBk}/${total}`, cls: noBk ? "warn" : "ok" },
         { id: "upgrade", label: this._t("kpi_upgrades"), val: upgrades, cls: upgrades ? "warn" : "ok" },
@@ -1373,6 +1484,7 @@ class ShellyGuardPanel extends HTMLElement {
     if (chipsEl) {
       const filters = [
         ["all", this._t("chip_all", { n: total })],
+        ["diffs", this._t("chip_diffs", { n: diffCount })],
         ["offline", this._t("chip_offline", { n: offline })],
         ["faulty", this._t("chip_faulty", { n: faulty })],
         ["upgrade", this._t("chip_upgrade", { n: upgrades })],
@@ -1401,6 +1513,7 @@ class ShellyGuardPanel extends HTMLElement {
         if (d.lifecycle === "replaced") return false;
         if (this._filter === "online" && !(d.online && d.lifecycle === "active")) return false;
         if (this._filter === "offline" && !(!d.online && d.lifecycle === "active")) return false;
+        if (this._filter === "diffs" && !d.config_changed) return false;
         if (this._filter === "faulty" && d.lifecycle !== "faulty") return false;
         if (this._filter === "upgrade" && !d.hasUpgrade) return false;
         if (this._filter === "re" && !d.isRE) return false;
@@ -1412,6 +1525,61 @@ class ShellyGuardPanel extends HTMLElement {
       }
       return true;
     });
+
+    const batchEl = this.shadowRoot.getElementById("sg-batch");
+    const validMacs = new Set(devs.map((d) => d.mac));
+    for (const sm of [...this._selected]) {
+      if (!validMacs.has(sm)) this._selected.delete(sm);
+    }
+    if (batchEl) {
+      const selCount = this._selected.size;
+      if (selCount > 0) {
+        const bBkBusy = Boolean(this._busy.batch_backup);
+        const bRstBusy = Boolean(this._busy.batch_restore);
+        batchEl.className = "batch-bar";
+        batchEl.innerHTML = `
+          <div class="batch-count">${this._esc(this._t("batch_selected", { n: selCount }))}</div>
+          <div class="batch-actions">
+            <button class="btn sm ok-btn" id="sg-batch-bk" ${bBkBusy || bRstBusy ? "disabled" : ""}>
+              <ha-icon icon="mdi:content-save-check" class="${bBkBusy ? "spin" : ""}" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("batch_backup"))}
+            </button>
+            <button class="btn sm warn-btn" id="sg-batch-rst" ${bBkBusy || bRstBusy ? "disabled" : ""}>
+              <ha-icon icon="mdi:backup-restore" class="${bRstBusy ? "spin" : ""}" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("batch_restore"))}
+            </button>
+            <button class="btn sm" id="sg-batch-clr">${this._esc(this._t("batch_clear"))}</button>
+          </div>
+        `;
+        batchEl.querySelector("#sg-batch-clr").addEventListener("click", () => {
+          this._selected.clear();
+          this._renderBody();
+        });
+        batchEl.querySelector("#sg-batch-bk").addEventListener("click", async () => {
+          const macs = [...this._selected];
+          if (!confirm(this._t("batch_confirm_backup", { n: macs.length }))) return;
+          const r = await this._callAction("batch_backup", { action: "batch_backup", macs }, (res) =>
+            this._t("batch_done_backup", { ok: res?.ok_count ?? 0, fail: res?.fail_count ?? 0 })
+          );
+          if (r) {
+            this._selected.clear();
+            this._renderBody();
+          }
+        });
+        batchEl.querySelector("#sg-batch-rst").addEventListener("click", async () => {
+          const macs = [...this._selected];
+          if (!confirm(this._t("batch_confirm_restore", { n: macs.length }))) return;
+          const r = await this._callAction("batch_restore", { action: "batch_restore", macs, dry_run: false }, (res) =>
+            this._t("batch_done_restore", { ok: res?.ok_count ?? 0, fail: res?.fail_count ?? 0 })
+          );
+          if (r) {
+            this._selected.clear();
+            this._renderBody();
+          }
+        });
+      } else {
+        batchEl.className = "batch-bar hidden";
+        batchEl.innerHTML = "";
+      }
+    }
 
     const tableEl = this.shadowRoot.getElementById("sg-table");
     if (!tableEl) return;
@@ -1440,9 +1608,21 @@ class ShellyGuardPanel extends HTMLElement {
         const digestInfo = d.backup_digest ? ` · #${d.backup_digest.slice(0, 8)}` : "";
         const verSuffix = d.backup_count > 1 ? ` (${this._t("badge_backup_ver", { n: d.backup_count })})` : "";
         const bkTip = `${d.backup_at || ""}${digestInfo} — ${this._t("backup_tip_open")}`;
-        const bkHtml = d.has_backup
-          ? `<span class="badge ok clickable" data-act="meta" data-mac="${this._esc(d.mac)}" title="${this._esc(bkTip)}">${this._esc(this._t("badge_backup_yes", { ts: this._fmtShortDate(d.backup_at) }) + verSuffix)}</span>`
-          : `<span class="badge miss clickable" data-act="meta" data-mac="${this._esc(d.mac)}" title="${this._esc(this._t("backup_tip_open"))}">${this._esc(this._t("badge_backup_no"))}</span>`;
+        const diffBadge = d.config_changed
+          ? ` <span class="badge diff clickable" data-act="compare" data-mac="${this._esc(d.mac)}" title="${this._esc(this._t("badge_diff_tip"))}">${this._esc(this._t("badge_diff_n", { n: d.config_diff_count || 1 }))}</span>`
+          : "";
+        const flagBadge =
+          d.backup_enabled === false
+            ? ` <span class="badge flag-off">${this._esc(this._t("badge_bk_disabled"))}</span>`
+            : d.auto_backup_on_change === false
+            ? ` <span class="badge flag-off">${this._esc(this._t("badge_autobk_off"))}</span>`
+            : "";
+        const bkHtml =
+          (d.has_backup
+            ? `<span class="badge ok clickable" data-act="meta" data-mac="${this._esc(d.mac)}" title="${this._esc(bkTip)}">${this._esc(this._t("badge_backup_yes", { ts: this._fmtShortDate(d.backup_at) }) + verSuffix)}</span>`
+            : `<span class="badge miss clickable" data-act="meta" data-mac="${this._esc(d.mac)}" title="${this._esc(this._t("backup_tip_open"))}">${this._esc(this._t("badge_backup_no"))}</span>`) +
+          diffBadge +
+          flagBadge;
 
         const cfgCls = d.isRE ? "re" : "cfg";
         const cfgText = this._localizeConfigType(d.config_type || `Gen${d.gen}`);
@@ -1484,6 +1664,9 @@ class ShellyGuardPanel extends HTMLElement {
 
         return `
           <tr class="${rowCls}">
+            <td style="width:28px;padding-right:4px">
+              <input type="checkbox" class="sg-chk" data-sel-mac="${this._esc(d.mac)}" ${this._selected.has(d.mac) ? "checked" : ""} ${d.lifecycle === "replaced" ? "disabled" : ""} />
+            </td>
             <td>
               <div class="dev-name">
                 <span class="dot ${dotCls}"></span>
@@ -1523,10 +1706,15 @@ class ShellyGuardPanel extends HTMLElement {
       })
       .join("");
 
+    const selectableFiltered = filtered.filter((d) => d.lifecycle !== "replaced");
+    const allSelected =
+      selectableFiltered.length > 0 && selectableFiltered.every((d) => this._selected.has(d.mac));
+
     tableEl.innerHTML = `
       <table>
         <thead>
           <tr>
+            <th style="width:28px;padding-right:4px"><input type="checkbox" class="sg-chk" id="sg-sel-all" ${allSelected ? "checked" : ""} /></th>
             <th>${this._esc(this._t("th_device"))}</th>
             <th>${this._esc(this._t("th_backup"))}</th>
             <th>${this._esc(this._t("th_config"))}</th>
@@ -1538,6 +1726,34 @@ class ShellyGuardPanel extends HTMLElement {
         <tbody>${rowsHtml}</tbody>
       </table>
     `;
+
+    const selAllEl = tableEl.querySelector("#sg-sel-all");
+    if (selAllEl) {
+      selAllEl.addEventListener("change", (e) => {
+        if (e.target.checked) {
+          selectableFiltered.forEach((d) => this._selected.add(d.mac));
+        } else {
+          selectableFiltered.forEach((d) => this._selected.delete(d.mac));
+        }
+        this._renderBody();
+      });
+    }
+
+    tableEl.querySelectorAll("input[data-sel-mac]").forEach((chk) => {
+      chk.addEventListener("change", (e) => {
+        const mac = chk.dataset.selMac;
+        if (e.target.checked) this._selected.add(mac);
+        else this._selected.delete(mac);
+        this._renderBody();
+      });
+    });
+
+    tableEl.querySelectorAll("[data-act='compare']").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._openCompareModal(el.dataset.mac, "latest.json", "__live__");
+      });
+    });
 
     tableEl.querySelectorAll("[data-act='meta']").forEach((el) => {
       el.addEventListener("click", () => {
@@ -1660,9 +1876,10 @@ class ShellyGuardPanel extends HTMLElement {
             const dg = (b.digest || "").slice(0, 8) || "—";
             const ts = this._fmtFullDate(b.saved_at) || b.file;
             const fw = b.fw ? ` · FW ${b.fw}` : "";
+            const trig = b.trigger === "manual" ? ` [${this._t("tag_manual")}]` : ` [${this._t("tag_auto")}]`;
             const lbl = b.is_latest
-              ? this._t("opt_latest_snapshot", { ts, digest: dg })
-              : this._t("opt_hist_snapshot", { ts, digest: dg, fw });
+              ? this._t("opt_latest_snapshot", { ts, digest: dg }) + fw + trig
+              : this._t("opt_hist_snapshot", { ts, digest: dg, fw }) + trig;
             const sel = (this._modal.restoreVersion || "latest.json") === b.file ? "selected" : "";
             return `<option value="${this._esc(b.file)}" ${sel}>${this._esc(lbl)}</option>`;
           })
@@ -1825,6 +2042,9 @@ class ShellyGuardPanel extends HTMLElement {
             <button class="btn sm ${this._modal.showRestore ? "primary" : ""}" id="m-act-restore" ${isReplaced ? "disabled" : ""} title="${this._esc(this._t("btn_restore_title"))}">
               <ha-icon icon="mdi:backup-restore" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("btn_restore"))}
             </button>
+            <button class="btn sm ${d.config_changed ? "warn-btn" : ""}" id="m-act-compare" ${!d.has_backup ? "disabled" : ""} title="${this._esc(this._t("btn_compare_title"))}">
+              <ha-icon icon="mdi:file-compare" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("btn_compare"))}${d.config_changed ? ` (${d.config_diff_count || 1})` : ""}
+            </button>
             ${
               d.hasUpgrade || d.inProgress
                 ? `<button class="btn sm upgrade-active" id="m-act-upgrade" ${d.inProgress || upgBusy ? "disabled" : ""}>
@@ -1841,6 +2061,18 @@ class ShellyGuardPanel extends HTMLElement {
             }
           </div>
           ${fbHtml}
+          <div class="flags-box">
+            <div class="sec-title" style="margin-bottom:2px">${this._esc(this._t("sec_bk_flags"))}</div>
+            <label class="flag-toggle">
+              <input type="checkbox" id="m-flag-bk" ${d.backup_enabled !== false ? "checked" : ""} ${isReplaced ? "disabled" : ""} />
+              <span>${this._esc(this._t("lbl_bk_enabled"))}</span>
+            </label>
+            <label class="flag-toggle">
+              <input type="checkbox" id="m-flag-autobk" ${d.auto_backup_on_change !== false ? "checked" : ""} ${isReplaced || d.backup_enabled === false ? "disabled" : ""} />
+              <span>${this._esc(this._t("lbl_auto_bk_change"))}</span>
+            </label>
+            <div class="flag-hint">${this._esc(this._t("bk_flags_hint"))}</div>
+          </div>
           ${restoreBoxHtml}
 
           <div class="modal-section">
@@ -1932,10 +2164,16 @@ class ShellyGuardPanel extends HTMLElement {
             };
           } else if (res.ok) {
             const dg = (res.digest || "").slice(0, 8);
-            this._modal.opsFeedback = {
-              kind: "ok",
-              text: this._t(res.changed ? "msg_check_ok_changed" : "msg_check_ok_same", { digest: dg }),
-            };
+            let txt = this._t(res.changed ? "msg_check_ok_changed" : "msg_check_ok_same", { digest: dg });
+            let kind = "ok";
+            if (res.reason === "diff_flagged") {
+              txt = this._t("msg_check_diff_flagged", { n: res.diff_count || 1 });
+              kind = "warn";
+            } else if (res.reason === "backup_disabled") {
+              txt = this._t("msg_check_bk_disabled");
+              kind = "warn";
+            }
+            this._modal.opsFeedback = { kind, text: txt };
             await this._loadBackupsForMac(d.mac, true);
           } else if (res.error) {
             this._modal.opsFeedback = { kind: "err", text: this._t("toast_error", { err: res.error }) };
@@ -1993,6 +2231,34 @@ class ShellyGuardPanel extends HTMLElement {
         }
         this._renderModal();
       });
+
+      const cmpBtn = bg.querySelector("#m-act-compare");
+      if (cmpBtn) {
+        cmpBtn.addEventListener("click", () => {
+          this._openCompareModal(d.mac, "latest.json", "__live__");
+        });
+      }
+
+      const flagBkEl = bg.querySelector("#m-flag-bk");
+      const flagAutoEl = bg.querySelector("#m-flag-autobk");
+      if (flagBkEl) {
+        flagBkEl.addEventListener("change", async (e) => {
+          await this._callAction(
+            `flags_${d.mac}`,
+            { action: "set_backup_flags", mac: d.mac, backup_enabled: Boolean(e.target.checked) },
+            () => this._t("toast_flags_saved", { name: d.name })
+          );
+        });
+      }
+      if (flagAutoEl) {
+        flagAutoEl.addEventListener("change", async (e) => {
+          await this._callAction(
+            `flags_${d.mac}`,
+            { action: "set_backup_flags", mac: d.mac, auto_backup_on_change: Boolean(e.target.checked) },
+            () => this._t("toast_flags_saved", { name: d.name })
+          );
+        });
+      }
 
       const upgBtn = bg.querySelector("#m-act-upgrade");
       if (upgBtn && d.update_entity) {
@@ -2618,10 +2884,209 @@ class ShellyGuardPanel extends HTMLElement {
           }
         });
       });
+    } else if (this._modal.type === "compare") {
+      const d = devs.find((x) => x.mac === this._modal.mac);
+      if (!d) {
+        this._modal = null;
+        this._renderModal();
+        return;
+      }
+      const bks = this._backupsCache[d.mac] || [];
+      const optList = (selected) => {
+        const liveOpt = `<option value="__live__" ${selected === "__live__" ? "selected" : ""}>${this._esc(this._t("cmp_live_opt"))}</option>`;
+        const snapOpts = bks
+          .map((b) => {
+            const dg = (b.digest || "").slice(0, 8) || "—";
+            const ts = this._fmtFullDate(b.saved_at) || b.file;
+            const fw = b.fw ? ` · FW ${b.fw}` : "";
+            const trig = b.trigger === "manual" ? ` [${this._t("tag_manual")}]` : ` [${this._t("tag_auto")}]`;
+            const lbl = (b.is_latest ? this._t("opt_latest_snapshot", { ts, digest: dg }) : this._t("opt_hist_snapshot", { ts, digest: dg, fw })) + (b.is_latest ? fw : "") + trig;
+            return `<option value="${this._esc(b.file)}" ${selected === b.file ? "selected" : ""}>${this._esc(lbl)}</option>`;
+          })
+          .join("");
+        return liveOpt + snapOpts;
+      };
+
+      const cmpRes = this._modal.result;
+      const onlyDiffs = this._modal.onlyDiffs !== false;
+      let bodyHtml = "";
+      if (this._modal.loading) {
+        bodyHtml = `<div class="modal-sub" style="padding:18px 0">${this._esc(this._t("cmp_loading"))}</div>`;
+      } else if (cmpRes && !cmpRes.ok) {
+        bodyHtml = `<div class="ops-alert err">${this._esc(cmpRes.error || "Error")}</div>`;
+      } else if (cmpRes && Array.isArray(cmpRes.rows)) {
+        const visibleRows = onlyDiffs ? cmpRes.rows.filter((r) => r.changed) : cmpRes.rows;
+        bodyHtml = `
+          <div class="modal-sub" style="margin:8px 0 4px">
+            ${this._esc(this._t("cmp_summary", { diff: cmpRes.changed_count ?? 0, total: cmpRes.total_count ?? cmpRes.rows.length }))}
+          </div>
+          ${
+            !visibleRows.length
+              ? `<div class="ops-alert ok">${this._esc(this._t("cmp_no_diffs"))}</div>`
+              : `<div class="cmp-table-wrap">
+                  <table class="cmp-table">
+                    <thead>
+                      <tr>
+                        <th>${this._esc(this._t("cmp_th_field"))}</th>
+                        <th>${this._esc(this._t("cmp_th_left"))}</th>
+                        <th>${this._esc(this._t("cmp_th_right"))}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${visibleRows
+                        .map(
+                          (r) => `
+                        <tr class="${r.changed ? "cmp-diff" : ""}">
+                          <td class="cmp-key">${this._esc(r.key)}</td>
+                          <td class="cmp-left">${this._esc(r.left || "—")}</td>
+                          <td class="cmp-right">${this._esc(r.right || "—")}</td>
+                        </tr>`
+                        )
+                        .join("")}
+                    </tbody>
+                  </table>
+                </div>`
+          }
+        `;
+      }
+
+      const leftIsSnap = this._modal.left && this._modal.left !== "__live__";
+      const hasLive = this._modal.left === "__live__" || this._modal.right === "__live__";
+      bg.innerHTML = `
+        <div class="modal wide">
+          <div class="modal-head">
+            <div>
+              <h2>${this._esc(this._t("cmp_title"))} — ${this._esc(d.name)}</h2>
+              <div class="modal-sub">${this._esc(d.model || "Shelly")} · Gen${this._esc(d.gen || 1)} · MAC <code>${this._esc(d.mac)}</code></div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label>${this._esc(this._t("cmp_left"))}</label>
+              <select id="cmp-left">${optList(this._modal.left)}</select>
+            </div>
+            <div class="field">
+              <label>${this._esc(this._t("cmp_right"))}</label>
+              <select id="cmp-right">${optList(this._modal.right)}</select>
+            </div>
+          </div>
+          <label class="flag-toggle" style="margin-bottom:4px">
+            <input type="checkbox" id="cmp-only-diffs" ${onlyDiffs ? "checked" : ""} />
+            <span>${this._esc(this._t("cmp_only_diffs"))}</span>
+          </label>
+
+          ${bodyHtml}
+
+          <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${
+                hasLive
+                  ? `<button class="btn sm ok-btn" id="cmp-save-live">
+                      <ha-icon icon="mdi:content-save-check" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("cmp_btn_save_live"))}
+                    </button>`
+                  : ""
+              }
+              ${
+                leftIsSnap
+                  ? `<button class="btn sm warn-btn" id="cmp-restore-left">
+                      <ha-icon icon="mdi:backup-restore" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("cmp_btn_restore_left"))}
+                    </button>`
+                  : ""
+              }
+            </div>
+            <button class="btn" id="cmp-close">${this._esc(this._t("btn_close"))}</button>
+          </div>
+        </div>
+      `;
+
+      bg.querySelector("#cmp-close").addEventListener("click", () => {
+        this._modal = null;
+        this._renderModal();
+      });
+      bg.querySelector("#cmp-left").addEventListener("change", (e) => {
+        this._modal.left = e.target.value;
+        this._loadComparison();
+      });
+      bg.querySelector("#cmp-right").addEventListener("change", (e) => {
+        this._modal.right = e.target.value;
+        this._loadComparison();
+      });
+      bg.querySelector("#cmp-only-diffs").addEventListener("change", (e) => {
+        this._modal.onlyDiffs = Boolean(e.target.checked);
+        this._renderModal();
+      });
+      const saveLiveBtn = bg.querySelector("#cmp-save-live");
+      if (saveLiveBtn) {
+        saveLiveBtn.addEventListener("click", async () => {
+          const r = await this._callAction(`bk_${d.mac}`, { action: "backup_device", mac: d.mac, force: false }, (res) =>
+            res?.ok ? this._t("toast_backup_changed", { name: d.name, digest: (res.digest || "").slice(0, 8) }) : null
+          );
+          if (r?.ok) {
+            await this._loadBackupsForMac(d.mac, true);
+            await this._loadComparison();
+          }
+        });
+      }
+      const restoreLeftBtn = bg.querySelector("#cmp-restore-left");
+      if (restoreLeftBtn) {
+        restoreLeftBtn.addEventListener("click", async () => {
+          const ver = this._modal.left;
+          if (!confirm(this._t("confirm_restore", { ver, name: d.name }))) return;
+          const r = await this._callAction(
+            `rstnow_${d.mac}`,
+            { action: "restore", mac: d.mac, version: ver, dry_run: false },
+            (res) => (res?.ok ? this._t("toast_restore_done", { name: d.name, ok: (res.done || []).length }) : null)
+          );
+          if (r?.ok) {
+            await this._loadComparison();
+          }
+        });
+      }
     }
     if (prevType === this._modal?.type && prevScroll > 0) {
       const mEl = bg.querySelector(".modal");
       if (mEl) mEl.scrollTop = prevScroll;
+    }
+  }
+
+  async _openCompareModal(mac, left = "latest.json", right = "__live__") {
+    this._modal = {
+      type: "compare",
+      mac,
+      left,
+      right,
+      onlyDiffs: true,
+      loading: true,
+      result: null,
+    };
+    this._renderModal();
+    await this._loadBackupsForMac(mac, true);
+    await this._loadComparison();
+  }
+
+  async _loadComparison() {
+    if (!this._modal || this._modal.type !== "compare") return;
+    this._modal.loading = true;
+    this._renderModal();
+    try {
+      const res = await this._hass.callApi("POST", "shelly_guard/action", {
+        action: "compare_backups",
+        mac: this._modal.mac,
+        left: this._modal.left,
+        right: this._modal.right,
+      });
+      if (this._modal?.type === "compare") {
+        this._modal.result = res;
+        this._modal.loading = false;
+        this._renderModal();
+      }
+    } catch (err) {
+      if (this._modal?.type === "compare") {
+        this._modal.result = { ok: false, error: err?.message || String(err) };
+        this._modal.loading = false;
+        this._renderModal();
+      }
     }
   }
 }

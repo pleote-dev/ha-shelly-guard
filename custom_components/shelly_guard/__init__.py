@@ -54,6 +54,7 @@ SERVICE_NAMES = (
     "reload",
     "set_metadata",
     "set_lifecycle",
+    "set_backup_flags",
     "confirm_new_device",
     "replace_device",
     "apply_global_setting",
@@ -165,6 +166,32 @@ class ShellyGuardActionView(HomeAssistantView):
             except Exception as err:
                 _LOGGER.exception("[shelly_guard] apply_global_setting API error")
                 return self.json({"ok": False, "error": f"{type(err).__name__}: {err}"}, status_code=500)
+        if act == "set_backup_flags":
+            res = await manager.async_set_backup_flags(
+                mac=str(body.get("mac") or ""),
+                backup_enabled=body.get("backup_enabled"),
+                auto_backup_on_change=body.get("auto_backup_on_change"),
+            )
+            return self.json(res)
+        if act == "compare_backups":
+            res = await manager.async_compare_backups(
+                mac=str(body.get("mac") or ""),
+                left=str(body.get("left") or "latest.json"),
+                right=str(body.get("right") or "__live__"),
+            )
+            return self.json(res)
+        if act == "batch_backup":
+            res = await manager.async_batch_backup(
+                macs=list(body.get("macs") or []),
+                force=bool(body.get("force", False)),
+            )
+            return self.json(res)
+        if act == "batch_restore":
+            res = await manager.async_batch_restore(
+                macs=list(body.get("macs") or []),
+                dry_run=bool(body.get("dry_run", False)),
+            )
+            return self.json(res)
         return self.json({"ok": False, "error": f"unknown action '{act}'"}, status_code=400)
 
 
@@ -286,6 +313,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             reason=call.data.get("reason", ""),
         )
 
+    async def _svc_set_backup_flags(call: ServiceCall) -> dict[str, Any]:
+        return await manager.async_set_backup_flags(
+            mac=call.data.get("mac", ""),
+            backup_enabled=call.data.get("backup_enabled"),
+            auto_backup_on_change=call.data.get("auto_backup_on_change"),
+        )
+
     async def _svc_confirm_new(call: ServiceCall) -> None:
         hass.async_create_task(
             manager.async_confirm_new_device(
@@ -331,11 +365,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "reload": _svc_reload,
         "set_metadata": _svc_set_metadata,
         "set_lifecycle": _svc_set_lifecycle,
+        "set_backup_flags": _svc_set_backup_flags,
         "confirm_new_device": _svc_confirm_new,
         "replace_device": _svc_replace,
         "apply_global_setting": _svc_apply_global,
     }
-    response_services = {"check_device", "backup_device", "restore", "apply_global_setting"}
+    response_services = {"check_device", "backup_device", "restore", "apply_global_setting", "set_backup_flags"}
     for name, handler in services.items():
         if SupportsResponse is not None and name in response_services:
             async_register_admin_service(

@@ -135,33 +135,93 @@ def wifi_scan(
     return box.get("res"), box.get("err")
 
 
-def write_backup(backup_dir: str, mac: str, payload: dict[str, Any], keep: int) -> bool:
-    """Write latest.json; keep a dated copy only when content changed."""
+def _snapshot_fw_and_trigger(path: str) -> tuple[str, str]:
+    """Read (short_fw, trigger) from an existing snapshot file."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return short_fw(data.get("fw")), str(data.get("trigger") or "auto")
+    except Exception:
+        return "", "auto"
+
+
+def write_backup(
+    backup_dir: str,
+    mac: str,
+    payload: dict[str, Any],
+    keep: int,
+    manual: bool = False,
+) -> bool:
+    """Write latest.json and manage snapshots:
+    - Automatic backups keep at most 1 automatic snapshot per firmware version
+      (preserving previous firmware versions and all manual snapshots).
+    - Manual backups always create a dedicated dated snapshot.
+    """
     d = os.path.join(backup_dir, mac)
     os.makedirs(d, exist_ok=True)
     body = json.dumps(payload["config"], sort_keys=True)
     digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+    fw_ver = short_fw(payload.get("fw"))
+    trigger = "manual" if manual else "auto"
+
     latest = os.path.join(d, "latest.json")
     old_digest = None
+    old_fw = ""
     if os.path.exists(latest):
         try:
             with open(latest, encoding="utf-8") as f:
-                old_digest = json.load(f).get("digest")
+                old_data = json.load(f)
+                old_digest = old_data.get("digest")
+                old_fw = short_fw(old_data.get("fw"))
         except Exception:
             pass
+
     payload["digest"] = digest
+    payload["trigger"] = trigger
     tmp = f"{latest}.{os.getpid()}.{time.time_ns()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=1, sort_keys=True)
     os.replace(tmp, latest)
-    changed = digest != old_digest
-    if changed:
+
+    changed = (digest != old_digest) or (fw_ver != old_fw)
+    existing_snaps = sorted(x for x in os.listdir(d) if x[:2] == "20" and x.endswith(".json"))
+
+    fw_slug = _re.sub(r"[^A-Za-z0-9._-]+", "", fw_ver)[:24] if fw_ver else "unknown"
+
+    if manual:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        with open(os.path.join(d, f"{stamp}_{digest}.json"), "w", encoding="utf-8") as f:
+        snap_name = f"{stamp}_{digest}_fw{fw_slug}_manual.json"
+        with open(os.path.join(d, snap_name), "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=1, sort_keys=True)
-        versions = sorted(x for x in os.listdir(d) if x[:2] == "20" and x.endswith(".json"))
+        changed = True
+    else:
+        # Automatic backup: keep at most 1 auto snapshot per firmware version
+        same_fw_auto: list[str] = []
+        for fn in existing_snaps:
+            sfw, strig = _snapshot_fw_and_trigger(os.path.join(d, fn))
+            if strig != "manual" and sfw == fw_ver:
+                same_fw_auto.append(fn)
+
+        need_new_snap = changed or not same_fw_auto
+        if need_new_snap:
+            for old_same in same_fw_auto:
+                try:
+                    os.remove(os.path.join(d, old_same))
+                except OSError:
+                    pass
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            snap_name = f"{stamp}_{digest}_fw{fw_slug}.json"
+            with open(os.path.join(d, snap_name), "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=1, sort_keys=True)
+            changed = True
+
+    versions = sorted(x for x in os.listdir(d) if x[:2] == "20" and x.endswith(".json"))
+    if len(versions) > keep:
         for old in versions[:-keep]:
-            os.remove(os.path.join(d, old))
+            try:
+                os.remove(os.path.join(d, old))
+            except OSError:
+                pass
     return changed
 
 
@@ -223,6 +283,7 @@ def list_backups(backup_dir: str, mac: str) -> list[dict[str, Any]]:
                     "fw": short_fw(data.get("fw")),
                     "gen": int(data.get("gen") or 1),
                     "name": data.get("name") or "",
+                    "trigger": str(data.get("trigger") or ("manual" if "_manual." in fname else "auto")),
                 }
             )
         except Exception:
@@ -794,6 +855,166 @@ def extract_fw(
     return short_fw(dev.get("sw_version"))
 
 
+def _fmt_cfg_val(v: Any) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, str):
+        return v
+    try:
+        return json.dumps(v, sort_keys=True, ensure_ascii=False)
+    except Exception:
+        return str(v)
+
+
+_SECRET_FIELD_NAMES = {"pass", "password", "key", "token", "ha1", "secret", "auth_pass"}
+_VOLATILE_GEN2_FIELDS = {"id", "version", "fw_id", "mac", "uptime"}
+
+
+def _flatten_dict(obj: Any, prefix: str, out: dict[str, str]) -> None:
+    if isinstance(obj, dict):
+        for k in sorted(obj.keys()):
+            kl = str(k).lower()
+            if kl in _SECRET_FIELD_NAMES:
+                continue
+            v = obj[k]
+            path = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, dict):
+                _flatten_dict(v, path, out)
+            elif isinstance(v, list):
+                if all(not isinstance(x, (dict, list)) for x in v):
+                    out[path] = ", ".join(_fmt_cfg_val(x) for x in v)
+                else:
+                    for idx, item in enumerate(v):
+                        _flatten_dict(item, f"{path}[{idx}]", out)
+            else:
+                out[path] = _fmt_cfg_val(v)
+    elif prefix:
+        out[prefix] = _fmt_cfg_val(obj)
+
+
+def flatten_configurable_fields(payload: dict[str, Any] | None) -> dict[str, str]:
+    """Extract configurable fields from a device/backup payload into a flat comparable dict.
+    Excludes volatile metadata (fw, saved_at, digest, shelly_guard KVS marker) and secrets.
+    """
+    if not payload or not isinstance(payload, dict):
+        return {}
+    gen = int(payload.get("gen") or 1)
+    cfg_wrap = payload.get("config") or {}
+    out: dict[str, str] = {}
+
+    if gen == 1:
+        st = cfg_wrap.get("settings") or {}
+        if st.get("mode") is not None:
+            out["device.mode"] = _fmt_cfg_val(st.get("mode"))
+        for k in GEN1_ROOT_KEYS:
+            if k in st and st[k] is not None:
+                out[f"settings.{k}"] = _fmt_cfg_val(st[k])
+        for k in ("factory_reset_from_switch", "pon_wifi_reset"):
+            if k in st and st[k] is not None:
+                out[f"settings.{k}"] = _fmt_cfg_val(st[k])
+        for sect in ("mqtt", "coiot", "sntp", "cloud"):
+            if isinstance(st.get(sect), dict):
+                _flatten_dict(st[sect], sect, out)
+        sta = st.get("wifi_sta") or {}
+        if isinstance(sta, dict):
+            for k in ("enabled", "ssid", "ipv4_method", "ip", "mask", "gw", "dns"):
+                if k in sta and sta[k] is not None:
+                    out[f"wifi_sta.{k}"] = _fmt_cfg_val(sta[k])
+        login = st.get("login") or {}
+        if isinstance(login, dict):
+            for k in ("enabled", "username"):
+                if k in login and login[k] is not None:
+                    out[f"login.{k}"] = _fmt_cfg_val(login[k])
+        for section, (_path, keys) in GEN1_SECTION_KEYS.items():
+            for i, item in enumerate(st.get(section) or []):
+                if not isinstance(item, dict):
+                    continue
+                for k in keys:
+                    if k in item and item[k] is not None:
+                        out[f"{section}[{i}].{k}"] = _fmt_cfg_val(item[k])
+        actions = (cfg_wrap.get("actions") or {}).get("actions") or {}
+        for aname in sorted(actions.keys()):
+            for e in actions.get(aname) or []:
+                idx = e.get("index", 0)
+                urls = e.get("urls") or []
+                if urls and isinstance(urls[0], dict):
+                    urls = [u.get("url") for u in urls if u.get("url")]
+                if e.get("enabled") or urls:
+                    out[f"actions.{aname}[{idx}].enabled"] = _fmt_cfg_val(bool(e.get("enabled")))
+                    out[f"actions.{aname}[{idx}].urls"] = ", ".join(str(u) for u in urls)
+        return out
+
+    # Gen2+
+    if cfg_wrap.get("profile"):
+        out["device.profile"] = _fmt_cfg_val(cfg_wrap.get("profile"))
+    conf = cfg_wrap.get("config") or {}
+    for comp_key in sorted(conf.keys()):
+        comp = conf[comp_key]
+        if not isinstance(comp, dict):
+            continue
+        cleaned = {k: v for k, v in comp.items() if str(k).lower() not in _VOLATILE_GEN2_FIELDS}
+        _flatten_dict(cleaned, comp_key, out)
+    for sc in sorted(cfg_wrap.get("scripts") or [], key=lambda x: str(x.get("name") or "")):
+        sname = str(sc.get("name") or "")
+        if not sname or sname.startswith("aioshelly"):
+            continue
+        code = str(sc.get("code") or "")
+        code_hash = hashlib.sha256(code.encode()).hexdigest()[:10] if code else "empty"
+        out[f"script.{sname}.enable"] = _fmt_cfg_val(bool(sc.get("enable")))
+        out[f"script.{sname}.code"] = f"{len(code)} bytes (#{code_hash})"
+    for idx, job in enumerate(cfg_wrap.get("schedules") or []):
+        if isinstance(job, dict):
+            j = {k: v for k, v in job.items() if k != "id"}
+            out[f"schedule[{idx}]"] = _fmt_cfg_val(j)
+    for h in sorted(
+        cfg_wrap.get("webhooks") or [],
+        key=lambda x: (str(x.get("name") or ""), str(x.get("event") or "")),
+    ):
+        hname = str(h.get("name") or "")
+        if hname.startswith("ha_"):
+            continue
+        hc = {k: v for k, v in h.items() if k != "id"}
+        out[f"webhook.{hname or h.get('event') or 'hook'}"] = _fmt_cfg_val(hc)
+    kvs = cfg_wrap.get("kvs") or {}
+    if isinstance(kvs, dict):
+        for k in sorted(kvs.keys()):
+            if k == MARKER_KEY:
+                continue
+            v = kvs[k]
+            out[f"kvs.{k}"] = _fmt_cfg_val(v.get("value") if isinstance(v, dict) else v)
+    return out
+
+
+def diff_payloads(
+    left: dict[str, Any] | None,
+    right: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Compare configurable fields of two payloads side by side."""
+    lf = flatten_configurable_fields(left)
+    rf = flatten_configurable_fields(right)
+    rows: list[dict[str, Any]] = []
+    for k in sorted(set(lf) | set(rf)):
+        lv = lf.get(k, "")
+        rv = rf.get(k, "")
+        rows.append({"key": k, "left": lv, "right": rv, "changed": lv != rv})
+    return rows
+
+
+def config_has_changes(
+    cur: dict[str, Any] | None,
+    backup: dict[str, Any] | None,
+) -> tuple[bool, list[dict[str, Any]]]:
+    """Return (has_config_changes, changed_rows) ignoring firmware-only version changes."""
+    if not cur or not backup:
+        return False, []
+    changed = [r for r in diff_payloads(backup, cur) if r["changed"]]
+    return bool(changed), changed
+
+
 def build_device_row(
     mac: str,
     dev: dict[str, Any],
@@ -804,6 +1025,9 @@ def build_device_row(
     err: str = "",
     meta: dict[str, Any] | None = None,
     backup_count: int | None = None,
+    config_changed: bool = False,
+    config_diff_count: int = 0,
+    config_diff_preview: list[str] | None = None,
 ) -> dict[str, Any]:
     bk = backup or cur
     m = meta or {}
@@ -823,6 +1047,11 @@ def build_device_row(
         "backup_at": (bk or {}).get("saved_at") or "",
         "backup_digest": (bk or {}).get("digest") or "",
         "backup_count": int(backup_count) if backup_count is not None else (1 if has_bk else 0),
+        "backup_enabled": bool(m.get("backup_enabled", True)),
+        "auto_backup_on_change": bool(m.get("auto_backup_on_change", True)),
+        "config_changed": bool(config_changed),
+        "config_diff_count": int(config_diff_count),
+        "config_diff_preview": list(config_diff_preview or [])[:5],
         "config_type": classify_config(dev, cur, backup),
         "fw": extract_fw(dev, cur, backup),
         "update_entity": dev.get("update_entity") or "",

@@ -63,6 +63,7 @@ class ShellyGuardManager:
         self.metadata: dict[str, dict[str, Any]] = {}
         self.pending_new_devices: dict[str, dict[str, Any]] = {}
         self.device_table: dict[str, dict[str, Any]] = {}
+        self.live_configs: dict[str, dict[str, Any]] = {}
         self.global_job: dict[str, Any] | None = None
         self.status: dict[str, Any] = {
             "devices": 0,
@@ -102,7 +103,143 @@ class ShellyGuardManager:
         if dev.get("gen"):
             m["last_gen"] = int(dev["gen"])
         m.setdefault("lifecycle", "active")
+        m.setdefault("backup_enabled", True)
+        m.setdefault("auto_backup_on_change", True)
         return m
+
+    @staticmethod
+    def _backup_flags(meta: dict[str, Any]) -> tuple[bool, bool]:
+        return bool(meta.get("backup_enabled", True)), bool(meta.get("auto_backup_on_change", True))
+
+    async def _evaluate_auto_backup(
+        self,
+        mac: str,
+        dev: dict[str, Any],
+        cur: dict[str, Any],
+        backup: dict[str, Any] | None,
+        meta: dict[str, Any],
+        keep: int,
+    ) -> dict[str, Any]:
+        """Apply per-device backup flags & 1-auto-backup-per-FW-version policy.
+        Returns dict with keys: saved, changed, effective_backup, bcount, config_changed, diff_count, diff_preview, reason.
+        """
+        self.live_configs[mac] = cur
+        bk_enabled, auto_on_change = self._backup_flags(meta)
+        cur_fw = core.short_fw(cur.get("fw"))
+        bk_fw = core.short_fw((backup or {}).get("fw")) if backup else ""
+        cfg_changed, diff_rows = core.config_has_changes(cur, backup) if backup else (False, [])
+        fw_changed = bool(backup is not None and cur_fw and bk_fw and cur_fw != bk_fw)
+        diff_preview = [r["key"] for r in diff_rows[:5]]
+
+        if not bk_enabled:
+            bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
+            return {
+                "saved": False,
+                "changed": False,
+                "effective_backup": backup,
+                "bcount": bcount,
+                "config_changed": cfg_changed,
+                "diff_count": len(diff_rows),
+                "diff_preview": diff_preview,
+                "reason": "backup_disabled",
+            }
+
+        if backup is None:
+            changed = await self.hass.async_add_executor_job(
+                core.write_backup, self.backup_dir, mac, cur, keep, False
+            )
+            bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
+            self._log_device_event(
+                mac, "ok", "backup", f"Initial backup saved (FW {cur_fw or '?'}, #{(cur.get('digest') or '')[:8]})"
+            )
+            return {
+                "saved": True,
+                "changed": changed,
+                "effective_backup": cur,
+                "bcount": bcount,
+                "config_changed": False,
+                "diff_count": 0,
+                "diff_preview": [],
+                "reason": "initial",
+            }
+
+        if not cfg_changed and not fw_changed:
+            bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
+            return {
+                "saved": False,
+                "changed": False,
+                "effective_backup": backup,
+                "bcount": bcount,
+                "config_changed": False,
+                "diff_count": 0,
+                "diff_preview": [],
+                "reason": "unchanged",
+            }
+
+        if not cfg_changed and fw_changed:
+            # Firmware-only upgrade: always keep old FW backup & create new automatic backup for new FW
+            changed = await self.hass.async_add_executor_job(
+                core.write_backup, self.backup_dir, mac, cur, keep, False
+            )
+            bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
+            self._log_device_event(
+                mac,
+                "ok",
+                "backup",
+                f"Firmware upgraded ({bk_fw} → {cur_fw}) — kept previous backup and saved new version",
+            )
+            return {
+                "saved": True,
+                "changed": changed,
+                "effective_backup": cur,
+                "bcount": bcount,
+                "config_changed": False,
+                "diff_count": 0,
+                "diff_preview": [],
+                "reason": "fw_upgrade",
+            }
+
+        # Config changed
+        if auto_on_change:
+            changed = await self.hass.async_add_executor_job(
+                core.write_backup, self.backup_dir, mac, cur, keep, False
+            )
+            bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
+            self._log_device_event(
+                mac,
+                "ok",
+                "backup",
+                f"Auto-backup updated ({len(diff_rows)} change(s), FW {cur_fw or '?'}, #{(cur.get('digest') or '')[:8]})",
+            )
+            return {
+                "saved": True,
+                "changed": changed,
+                "effective_backup": cur,
+                "bcount": bcount,
+                "config_changed": False,
+                "diff_count": 0,
+                "diff_preview": [],
+                "reason": "auto_updated",
+            }
+
+        # Config changed, auto_backup_on_change is False -> preserve old backup & flag differences
+        bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
+        self._log_device_event(
+            mac,
+            "warn",
+            "diff",
+            f"{len(diff_rows)} config difference(s) vs backup (auto-backup on change disabled)",
+        )
+        return {
+            "saved": False,
+            "changed": False,
+            "effective_backup": backup,
+            "bcount": bcount,
+            "config_changed": True,
+            "diff_count": len(diff_rows),
+            "diff_preview": diff_preview,
+            "reason": "diff_flagged",
+        }
 
     def _log_device_event(self, mac: str, level: str, event: str, msg: str) -> None:
         """Append a timestamped event to a device's persistent log (last 30 entries)."""
@@ -616,22 +753,22 @@ class ShellyGuardManager:
                             if ch
                             else cur
                         )
-                        changed = await self.hass.async_add_executor_job(
-                            core.write_backup, self.backup_dir, mac, final, keep
-                        )
-                        bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
-                        saved += 1
-                        if changed or backup is None:
-                            self._log_device_event(
-                                mac,
-                                "ok",
-                                "backup",
-                                f"Backup saved (snapshot #{(final.get('digest') or '')[:8]})",
-                            )
+                        ev = await self._evaluate_auto_backup(mac, dev, final, backup, meta, keep)
+                        if ev["saved"]:
+                            saved += 1
                         if core.reset_by_input_enabled(final):
                             risky.append(dev["name"])
                         self.device_table[mac] = core.build_device_row(
-                            mac, dev, cur=final, backup=final, online=True, meta=meta, backup_count=bcount
+                            mac,
+                            dev,
+                            cur=final,
+                            backup=ev["effective_backup"],
+                            online=True,
+                            meta=meta,
+                            backup_count=ev["bcount"],
+                            config_changed=ev["config_changed"],
+                            config_diff_count=ev["diff_count"],
+                            config_diff_preview=ev["diff_preview"],
                         )
                     except Exception as e:
                         errors.append(f"{dev['name']} backup: {e}")
@@ -661,11 +798,20 @@ class ShellyGuardManager:
                     cur_re = await self.hass.async_add_executor_job(core.fetch_device, dev_re, du, dp)
                     old_bk = await self.hass.async_add_executor_job(core.read_backup, self.backup_dir, cmac)
                     if not core.payload_looks_factory(cur_re, old_bk):
-                        await self.hass.async_add_executor_job(core.write_backup, self.backup_dir, cmac, cur_re, keep)
-                        saved += 1
-                        bcount_re = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, cmac)
+                        ev_re = await self._evaluate_auto_backup(cmac, dev_re, cur_re, old_bk, cmeta, keep)
+                        if ev_re["saved"]:
+                            saved += 1
                         self.device_table[cmac] = core.build_device_row(
-                            cmac, dev_re, cur=cur_re, backup=cur_re, online=True, meta=cmeta, backup_count=bcount_re
+                            cmac,
+                            dev_re,
+                            cur=cur_re,
+                            backup=ev_re["effective_backup"],
+                            online=True,
+                            meta=cmeta,
+                            backup_count=ev_re["bcount"],
+                            config_changed=ev_re["config_changed"],
+                            config_diff_count=ev_re["diff_count"],
+                            config_diff_preview=ev_re["diff_preview"],
                         )
                     else:
                         bcount_re = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, cmac)
@@ -753,25 +899,35 @@ class ShellyGuardManager:
             except Exception as e:
                 _LOGGER.warning("[shelly_guard] single harden %s: %s", dev["name"], e)
 
-        changed = False
-        try:
-            changed = await self.hass.async_add_executor_job(core.write_backup, self.backup_dir, m, cur, keep)
-            idx_entry = {k: dev.get(k) for k in ("name", "area", "model", "host", "port", "gen")}
-            idx_entry["saved_at"] = cur.get("saved_at")
-            idx_entry["digest"] = cur.get("digest")
-            await self.hass.async_add_executor_job(core.update_index_entry, self.backup_dir, m, idx_entry)
-            bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, m)
-        except Exception as e:
-            _LOGGER.warning("[shelly_guard] single backup %s: %s", dev["name"], e)
-
-        self._log_device_event(
-            m,
-            "ok",
-            "check",
-            f"Check ok — backup {'updated' if changed else 'verified'} (#{(cur.get('digest') or '')[:8]})",
-        )
+        ev = await self._evaluate_auto_backup(m, dev, cur, backup, meta, keep)
+        changed = ev["changed"]
+        bcount = ev["bcount"]
+        if ev["saved"]:
+            try:
+                idx_entry = {k: dev.get(k) for k in ("name", "area", "model", "host", "port", "gen")}
+                idx_entry["saved_at"] = cur.get("saved_at")
+                idx_entry["digest"] = cur.get("digest")
+                await self.hass.async_add_executor_job(core.update_index_entry, self.backup_dir, m, idx_entry)
+            except Exception as e:
+                _LOGGER.warning("[shelly_guard] single index update %s: %s", dev["name"], e)
+        if ev["reason"] in ("unchanged", "initial", "auto_updated", "fw_upgrade"):
+            self._log_device_event(
+                m,
+                "ok",
+                "check",
+                f"Check ok — backup {'updated' if changed else 'verified'} (#{(cur.get('digest') or '')[:8]})",
+            )
         self.device_table[m] = core.build_device_row(
-            m, dev, cur=cur, backup=cur, online=True, meta=meta, backup_count=bcount
+            m,
+            dev,
+            cur=cur,
+            backup=ev["effective_backup"],
+            online=True,
+            meta=meta,
+            backup_count=bcount,
+            config_changed=ev["config_changed"],
+            config_diff_count=ev["diff_count"],
+            config_diff_preview=ev["diff_preview"],
         )
         self.status["offline"] = [o for o in self.status.get("offline", []) if not o.startswith(f"{dev['name']}:")]
         self.status["last_device_check"] = f"{dev['name']} @ {datetime.datetime.now().strftime('%H:%M:%S')}"
@@ -782,8 +938,11 @@ class ShellyGuardManager:
             "mac": m,
             "name": dev["name"],
             "changed": changed,
-            "digest": cur.get("digest") or "",
-            "saved_at": cur.get("saved_at") or "",
+            "config_changed": ev["config_changed"],
+            "diff_count": ev["diff_count"],
+            "reason": ev["reason"],
+            "digest": (ev["effective_backup"] or cur).get("digest") or "",
+            "saved_at": (ev["effective_backup"] or cur).get("saved_at") or "",
             "backup_count": bcount,
         }
 
@@ -828,8 +987,19 @@ class ShellyGuardManager:
                 "error": "Device appears factory-reset; existing backup preserved.",
             }
 
+        bk_enabled, _ = self._backup_flags(meta)
+        if not bk_enabled and not force:
+            return {
+                "ok": False,
+                "mac": m,
+                "name": dev["name"],
+                "backup_disabled": True,
+                "error": "Backups are disabled for this device. Enable backups in device settings first.",
+            }
+
+        self.live_configs[m] = cur
         try:
-            changed = await self.hass.async_add_executor_job(core.write_backup, self.backup_dir, m, cur, keep)
+            changed = await self.hass.async_add_executor_job(core.write_backup, self.backup_dir, m, cur, keep, True)
             idx_entry = {k: dev.get(k) for k in ("name", "area", "model", "host", "port", "gen")}
             idx_entry["saved_at"] = cur.get("saved_at")
             idx_entry["digest"] = cur.get("digest")
@@ -844,10 +1014,19 @@ class ShellyGuardManager:
             m,
             "ok",
             "backup",
-            f"Backup Now — {'new snapshot saved' if changed else 'verified'} (#{(cur.get('digest') or '')[:8]})",
+            f"Manual backup saved (#{(cur.get('digest') or '')[:8]})",
         )
         self.device_table[m] = core.build_device_row(
-            m, dev, cur=cur, backup=cur, online=True, meta=meta, backup_count=bcount
+            m,
+            dev,
+            cur=cur,
+            backup=cur,
+            online=True,
+            meta=meta,
+            backup_count=bcount,
+            config_changed=False,
+            config_diff_count=0,
+            config_diff_preview=[],
         )
         self.status["offline"] = [o for o in self.status.get("offline", []) if not o.startswith(f"{dev['name']}:")]
         self.status["last_backup"] = now_iso
@@ -870,6 +1049,139 @@ class ShellyGuardManager:
             return {"ok": False, "error": "invalid mac", "backups": []}
         items = await self.hass.async_add_executor_job(core.list_backups, self.backup_dir, m)
         return {"ok": True, "mac": m, "backups": items}
+
+    async def async_set_backup_flags(
+        self,
+        mac: str,
+        backup_enabled: bool | None = None,
+        auto_backup_on_change: bool | None = None,
+    ) -> dict[str, Any]:
+        m = core.norm_mac(mac or "")
+        if not m:
+            return {"ok": False, "error": "invalid mac"}
+        meta = self.metadata.setdefault(m, {"lifecycle": "active", "known": True})
+        if backup_enabled is not None:
+            meta["backup_enabled"] = bool(backup_enabled)
+        if auto_backup_on_change is not None:
+            meta["auto_backup_on_change"] = bool(auto_backup_on_change)
+        bk_en, auto_ch = self._backup_flags(meta)
+        await self._save_metadata()
+        if m in self.device_table:
+            self.device_table[m]["backup_enabled"] = bk_en
+            self.device_table[m]["auto_backup_on_change"] = auto_ch
+        self._publish()
+        return {
+            "ok": True,
+            "mac": m,
+            "backup_enabled": bk_en,
+            "auto_backup_on_change": auto_ch,
+        }
+
+    async def async_compare_backups(
+        self,
+        mac: str,
+        left: str = "latest.json",
+        right: str = "__live__",
+    ) -> dict[str, Any]:
+        """Compare configurable fields between two snapshots or between a snapshot and live device config."""
+        m = core.norm_mac(mac or "")
+        if not m:
+            return {"ok": False, "error": "invalid mac"}
+
+        async def _load_side(spec: str) -> tuple[dict[str, Any] | None, dict[str, Any], str]:
+            s = str(spec or "").strip() or "latest.json"
+            if s == "__live__":
+                inv = self.shelly_inventory()
+                dev = inv.get(m)
+                if not dev:
+                    cached = self.live_configs.get(m)
+                    if cached:
+                        return (
+                            cached,
+                            {"id": "__live__", "saved_at": cached.get("saved_at") or "", "fw": core.short_fw(cached.get("fw")), "trigger": "live"},
+                            "",
+                        )
+                    return None, {"id": "__live__"}, f"device {m} not found in Home Assistant"
+                du = self._cfg(CONF_SHELLY_USER, DEFAULT_SHELLY_USER) or DEFAULT_SHELLY_USER
+                dp = self._cfg(CONF_SHELLY_PASSWORD, "") or ""
+                cur, _dev2, err = await self._fetch_single_with_re(m, dev, inv, du, dp)
+                if cur is not None:
+                    self.live_configs[m] = cur
+                    return (
+                        cur,
+                        {"id": "__live__", "saved_at": cur.get("saved_at") or "", "fw": core.short_fw(cur.get("fw")), "trigger": "live"},
+                        "",
+                    )
+                cached = self.live_configs.get(m)
+                if cached:
+                    return (
+                        cached,
+                        {"id": "__live__", "saved_at": cached.get("saved_at") or "", "fw": core.short_fw(cached.get("fw")), "trigger": "live"},
+                        "",
+                    )
+                return None, {"id": "__live__"}, f"device unreachable ({err})"
+
+            bk = await self.hass.async_add_executor_job(core.read_backup, self.backup_dir, m, s)
+            if not bk:
+                return None, {"id": s}, f"backup '{s}' not found"
+            return (
+                bk,
+                {
+                    "id": s,
+                    "saved_at": bk.get("saved_at") or "",
+                    "fw": core.short_fw(bk.get("fw")),
+                    "digest": bk.get("digest") or "",
+                    "trigger": str(bk.get("trigger") or ("manual" if "_manual." in s else "auto")),
+                },
+                "",
+            )
+
+        left_p, left_meta, left_err = await _load_side(left)
+        if left_err:
+            return {"ok": False, "error": left_err}
+        right_p, right_meta, right_err = await _load_side(right)
+        if right_err:
+            return {"ok": False, "error": right_err}
+
+        rows = core.diff_payloads(left_p, right_p)
+        changed_count = sum(1 for r in rows if r["changed"])
+        return {
+            "ok": True,
+            "mac": m,
+            "left_meta": left_meta,
+            "right_meta": right_meta,
+            "rows": rows,
+            "changed_count": changed_count,
+            "total_count": len(rows),
+        }
+
+    async def async_batch_backup(self, macs: list[str], force: bool = False) -> dict[str, Any]:
+        """Run manual backup on multiple selected devices."""
+        results: list[dict[str, Any]] = []
+        ok_count = 0
+        fail_count = 0
+        for raw_mac in macs or []:
+            res = await self.async_backup_device(str(raw_mac), force=force)
+            results.append(res)
+            if res.get("ok"):
+                ok_count += 1
+            else:
+                fail_count += 1
+        return {"ok": fail_count == 0, "ok_count": ok_count, "fail_count": fail_count, "results": results}
+
+    async def async_batch_restore(self, macs: list[str], dry_run: bool = False) -> dict[str, Any]:
+        """Run restore from latest backup on multiple selected devices."""
+        results: list[dict[str, Any]] = []
+        ok_count = 0
+        fail_count = 0
+        for raw_mac in macs or []:
+            res = await self.async_restore(str(raw_mac), dry_run=dry_run)
+            results.append(res)
+            if res.get("ok") and not res.get("failed"):
+                ok_count += 1
+            else:
+                fail_count += 1
+        return {"ok": fail_count == 0, "ok_count": ok_count, "fail_count": fail_count, "results": results}
 
     async def async_set_metadata(
         self,
@@ -1025,14 +1337,25 @@ class ShellyGuardManager:
                         mac, dev, cur=payload, backup=old_bk, online=True, reset=True, meta=meta, backup_count=bcount
                     )
                     continue
-                if await self.hass.async_add_executor_job(core.write_backup, self.backup_dir, mac, payload, keep):
+                ev = await self._evaluate_auto_backup(mac, dev, payload, old_bk, meta, keep)
+                if ev["changed"]:
                     changed += 1
-                bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
-                index[mac] = {k: dev[k] for k in ("name", "area", "model", "host", "port", "gen")}
-                index[mac]["saved_at"] = payload["saved_at"]
-                index[mac]["digest"] = payload.get("digest") or ""
+                eff_bk = ev["effective_backup"]
+                if eff_bk:
+                    index[mac] = {k: dev[k] for k in ("name", "area", "model", "host", "port", "gen")}
+                    index[mac]["saved_at"] = eff_bk.get("saved_at")
+                    index[mac]["digest"] = eff_bk.get("digest") or ""
                 self.device_table[mac] = core.build_device_row(
-                    mac, dev, cur=payload, backup=payload, online=True, meta=meta, backup_count=bcount
+                    mac,
+                    dev,
+                    cur=payload,
+                    backup=eff_bk,
+                    online=True,
+                    meta=meta,
+                    backup_count=ev["bcount"],
+                    config_changed=ev["config_changed"],
+                    config_diff_count=ev["diff_count"],
+                    config_diff_preview=ev["diff_preview"],
                 )
             except Exception as e:
                 offline.append(dev["name"])

@@ -166,6 +166,28 @@ set_lifecycle:
       selector:
         text:
 
+set_backup_flags:
+  name: Configure per-device backup flags
+  description: Enable or disable backups and automatic backup on configuration change for a single Shelly device.
+  fields:
+    mac:
+      name: MAC address
+      required: true
+      selector:
+        text:
+    backup_enabled:
+      name: Allow backups
+      description: Whether Shelly Guard is allowed to create backups for this device.
+      required: false
+      selector:
+        boolean:
+    auto_backup_on_change:
+      name: Auto-backup on config change
+      description: Automatically update the backup when config changes are detected (firmware-only upgrades always create a new version backup).
+      required: false
+      selector:
+        boolean:
+
 confirm_new_device:
   name: Confirm newly detected Shelly as new
   description: Register a newly detected Shelly as a brand-new device, optionally saving its warranty details and taking an initial backup.
