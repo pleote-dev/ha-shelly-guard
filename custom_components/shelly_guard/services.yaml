@@ -187,6 +187,12 @@ set_backup_flags:
       required: false
       selector:
         boolean:
+    auto_restore_enabled:
+      name: Allow auto-restore
+      description: Allow automatic restore on factory reset (standard name + missing KVS marker) and batch Restore from the main list.
+      required: false
+      selector:
+        boolean:
 
 confirm_new_device:
   name: Confirm newly detected Shelly as new

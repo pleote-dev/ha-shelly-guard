@@ -105,11 +105,16 @@ class ShellyGuardManager:
         m.setdefault("lifecycle", "active")
         m.setdefault("backup_enabled", True)
         m.setdefault("auto_backup_on_change", False)
+        m.setdefault("auto_restore_enabled", False)
         return m
 
     @staticmethod
     def _backup_flags(meta: dict[str, Any]) -> tuple[bool, bool]:
         return bool(meta.get("backup_enabled", True)), bool(meta.get("auto_backup_on_change", False))
+
+    @staticmethod
+    def _auto_restore_enabled(meta: dict[str, Any]) -> bool:
+        return bool(meta.get("auto_restore_enabled", False))
 
     async def _evaluate_auto_backup(
         self,
@@ -466,6 +471,7 @@ class ShellyGuardManager:
             "devices": rows,
             "pending_new_devices": list(self.pending_new_devices.values()),
             "global_job": self.global_job,
+            "keep_versions": int(self._cfg(CONF_KEEP_VERSIONS, DEFAULT_KEEP_VERSIONS)),
         }
 
     def _publish(self) -> None:
@@ -721,7 +727,12 @@ class ShellyGuardManager:
                         if self.suspect[mac] < 2:
                             return
                         self.suspect.pop(mac, None)
-                        if auto_restore and backup and core.payload_can_auto_restore(cur, backup):
+                        if (
+                            auto_restore
+                            and self._auto_restore_enabled(meta)
+                            and backup
+                            and core.payload_can_auto_restore(cur, backup)
+                        ):
                             done, failed = await self.hass.async_add_executor_job(
                                 core.restore_device, dev, backup, False, du, dp, wpass
                             )
@@ -1070,6 +1081,7 @@ class ShellyGuardManager:
         mac: str,
         backup_enabled: bool | None = None,
         auto_backup_on_change: bool | None = None,
+        auto_restore_enabled: bool | None = None,
     ) -> dict[str, Any]:
         m = core.norm_mac(mac or "")
         if not m:
@@ -1079,18 +1091,37 @@ class ShellyGuardManager:
             meta["backup_enabled"] = bool(backup_enabled)
         if auto_backup_on_change is not None:
             meta["auto_backup_on_change"] = bool(auto_backup_on_change)
+        if auto_restore_enabled is not None:
+            meta["auto_restore_enabled"] = bool(auto_restore_enabled)
         bk_en, auto_ch = self._backup_flags(meta)
+        auto_rst = self._auto_restore_enabled(meta)
         await self._save_metadata()
         if m in self.device_table:
             self.device_table[m]["backup_enabled"] = bk_en
             self.device_table[m]["auto_backup_on_change"] = auto_ch
+            self.device_table[m]["auto_restore_enabled"] = auto_rst
         self._publish()
         return {
             "ok": True,
             "mac": m,
             "backup_enabled": bk_en,
             "auto_backup_on_change": auto_ch,
+            "auto_restore_enabled": auto_rst,
         }
+
+    async def async_set_keep_versions(self, keep_versions: Any) -> dict[str, Any]:
+        """Update max backup snapshots kept per device in Shelly Guard's own options."""
+        try:
+            val = int(keep_versions)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "keep_versions must be an integer between 1 and 100"}
+        if val < 1 or val > 100:
+            return {"ok": False, "error": "keep_versions must be between 1 and 100"}
+        new_opts = dict(self.entry.options)
+        new_opts[CONF_KEEP_VERSIONS] = val
+        self.hass.config_entries.async_update_entry(self.entry, options=new_opts)
+        self._publish()
+        return {"ok": True, "keep_versions": val}
 
     async def async_compare_backups(
         self,
@@ -1185,18 +1216,38 @@ class ShellyGuardManager:
         return {"ok": fail_count == 0, "ok_count": ok_count, "fail_count": fail_count, "results": results}
 
     async def async_batch_restore(self, macs: list[str], dry_run: bool = False) -> dict[str, Any]:
-        """Run restore from latest backup on multiple selected devices."""
+        """Run restore from latest backup on selected devices that have auto_restore_enabled=True."""
         results: list[dict[str, Any]] = []
         ok_count = 0
         fail_count = 0
+        skipped_count = 0
         for raw_mac in macs or []:
-            res = await self.async_restore(str(raw_mac), dry_run=dry_run)
+            m = core.norm_mac(str(raw_mac))
+            meta = self.metadata.get(m or "") or {}
+            if not m or not self._auto_restore_enabled(meta):
+                skipped_count += 1
+                results.append(
+                    {
+                        "ok": False,
+                        "skipped": True,
+                        "mac": m or str(raw_mac),
+                        "error": "Auto-restore is disabled for this device; use the individual Restore button in the device's backup list.",
+                    }
+                )
+                continue
+            res = await self.async_restore(m, dry_run=dry_run)
             results.append(res)
             if res.get("ok") and not res.get("failed"):
                 ok_count += 1
             else:
                 fail_count += 1
-        return {"ok": fail_count == 0, "ok_count": ok_count, "fail_count": fail_count, "results": results}
+        return {
+            "ok": fail_count == 0 and skipped_count == 0,
+            "ok_count": ok_count,
+            "fail_count": fail_count,
+            "skipped_count": skipped_count,
+            "results": results,
+        }
 
     async def async_set_metadata(
         self,

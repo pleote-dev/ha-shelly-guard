@@ -38,7 +38,7 @@ const SG_TRANSLATIONS = {
     kpi_online: "Online",
     kpi_offline: "Offline",
     kpi_faulty: "Faulty",
-    kpi_backups: "Backups",
+    kpi_backups: "Backup / Devices",
     kpi_upgrades: "Upgrades",
     kpi_re: "Range Extender",
     search_placeholder: "Filter by name, area, IP, MAC, vendor, invoice or firmware...",
@@ -234,11 +234,20 @@ const SG_TRANSLATIONS = {
     batch_confirm_backup: "Create a manual backup for {n} selected device(s)?",
     batch_confirm_restore: "Restore latest backup onto {n} selected device(s)? Devices may reboot.",
     batch_done_backup: "Batch backup done: {ok} ok, {fail} errors",
-    batch_done_restore: "Batch restore done: {ok} ok, {fail} warnings/errors",
+    batch_done_restore: "Batch restore done: {ok} ok, {skip} skipped (auto-restore off), {fail} errors",
     sec_bk_flags: "Per-Device Backup Policy",
     lbl_bk_enabled: "Allow backups for this device",
     lbl_auto_bk_change: "Auto-backup when configuration changes",
-    bk_flags_hint: "Firmware-only upgrades always keep the previous version backup and create 1 automatic backup for the new version. Extra snapshots for the same version are created manually via Backup Now.",
+    lbl_auto_restore: "Allow Auto-Restore (factory reset with standard name & batch Restore)",
+    bk_flags_hint: "Firmware-only upgrades always keep the previous version backup and create 1 automatic backup for the new version. Auto-Restore only triggers on factory reset (standard name + missing marker) or batch Restore from the main list; otherwise use the individual Restore button next to each backup.",
+    sec_saved_backups: "Saved Backups",
+    bk_list_empty: "No saved backups for this device yet.",
+    btn_restore_adv: "Other device / IP",
+    global_sec_sg: "Shelly Guard Retention",
+    global_lbl_keep: "Max backups per device",
+    global_desc_keep: "Maximum number of snapshot files retained per Shelly device (1–100).",
+    global_btn_save_keep: "Save",
+    toast_keep_saved: "Max backups per device updated to {n}",
     toast_flags_saved: "Backup policy updated for {name}",
     btn_compare: "Compare",
     btn_compare_title: "Compare configurable settings side by side between backups or live device",
@@ -299,7 +308,7 @@ const SG_TRANSLATIONS = {
     kpi_online: "Online",
     kpi_offline: "Offline",
     kpi_faulty: "Avariados",
-    kpi_backups: "Backups",
+    kpi_backups: "Backup / Dispositivos",
     kpi_upgrades: "Upgrades",
     kpi_re: "Range Extender",
     search_placeholder: "Filtrar por nome, área, IP, MAC, vendedor, fatura ou firmware...",
@@ -495,11 +504,20 @@ const SG_TRANSLATIONS = {
     batch_confirm_backup: "Criar backup manual para {n} dispositivo(s) selecionado(s)?",
     batch_confirm_restore: "Restaurar o último backup em {n} dispositivo(s) selecionado(s)? Os dispositivos podem reiniciar.",
     batch_done_backup: "Backup em lote concluído: {ok} ok, {fail} erros",
-    batch_done_restore: "Restauro em lote concluído: {ok} ok, {fail} avisos/erros",
+    batch_done_restore: "Restauro em lote concluído: {ok} ok, {skip} ignorados (auto-restore off), {fail} erros",
     sec_bk_flags: "Política de Backup do Dispositivo",
     lbl_bk_enabled: "Permitir backups neste dispositivo",
     lbl_auto_bk_change: "Backup automático ao detetar alterações de configuração",
-    bk_flags_hint: "Upgrades apenas de firmware mantêm sempre o backup da versão anterior e criam 1 backup automático na nova versão. Backups extra na mesma versão têm de ser manuais (Backup Now).",
+    lbl_auto_restore: "Permitir Auto-Restore (reset de fábrica com nome standard e Restore em lote)",
+    bk_flags_hint: "Upgrades apenas de firmware mantêm sempre o backup da versão anterior e criam 1 backup automático na nova versão. O Auto-Restore só atua em reset de fábrica (nome standard + marcador perdido) ou no Restore dos selecionados na lista geral; caso contrário usa-se o botão Restore em frente a cada backup.",
+    sec_saved_backups: "Backups Guardados",
+    bk_list_empty: "Ainda não existem backups guardados para este dispositivo.",
+    btn_restore_adv: "Outro dispositivo / IP",
+    global_sec_sg: "Retenção do Shelly Guard",
+    global_lbl_keep: "Máximo de backups por dispositivo",
+    global_desc_keep: "Número máximo de ficheiros de snapshot guardados por cada Shelly (1–100).",
+    global_btn_save_keep: "Guardar",
+    toast_keep_saved: "Máximo de backups por dispositivo atualizado para {n}",
     toast_flags_saved: "Política de backup atualizada para {name}",
     btn_compare: "Comparar",
     btn_compare_title: "Comparar campos configuráveis lado a lado entre backups ou com o estado atual",
@@ -1286,6 +1304,16 @@ class ShellyGuardPanel extends HTMLElement {
         .flag-toggle { display: flex; align-items: center; gap: 9px; font-size: 0.85rem; cursor: pointer; }
         .flag-toggle input { width: 16px; height: 16px; accent-color: var(--primary-color, #03a9f4); }
         .flag-hint { font-size: 0.75rem; color: var(--secondary-text-color, #9e9e9e); line-height: 1.35; }
+        .bk-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; max-height: 220px; overflow-y: auto; }
+        .bk-row {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+          padding: 7px 10px; border-radius: 8px;
+          background: var(--secondary-background-color, rgba(255,255,255,0.03));
+          border: 1px solid var(--divider-color, rgba(255,255,255,0.08));
+          font-size: 0.81rem;
+        }
+        .bk-row-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+        .bk-row-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
         .modal.wide { max-width: 920px; width: 96vw; }
         .cmp-table-wrap { max-height: 52vh; overflow: auto; border: 1px solid var(--divider-color, rgba(255,255,255,0.1)); border-radius: 8px; margin-top: 10px; }
         .cmp-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
@@ -1388,7 +1416,11 @@ class ShellyGuardPanel extends HTMLElement {
       }
       if (!confirm(this._t("batch_confirm_restore", { n: macs.length }))) return;
       const r = await this._callAction("batch_restore", { action: "batch_restore", macs, dry_run: false }, (res) =>
-        this._t("batch_done_restore", { ok: res?.ok_count ?? 0, fail: res?.fail_count ?? 0 })
+        this._t("batch_done_restore", {
+          ok: res?.ok_count ?? 0,
+          skip: res?.skipped_count ?? 0,
+          fail: res?.fail_count ?? 0,
+        })
       );
       if (r) {
         this._selected.clear();
@@ -1501,13 +1533,11 @@ class ShellyGuardPanel extends HTMLElement {
     const kpisEl = this.shadowRoot.getElementById("sg-kpis");
     if (kpisEl) {
       const cards = [
-        { id: "all", label: this._t("kpi_devices"), val: total, cls: "info" },
-        { id: "problems", label: this._t("kpi_problems"), val: problemCount, cls: problemCount ? "warn" : "ok" },
-        { id: "diffs", label: this._t("kpi_diffs"), val: diffCount, cls: diffCount ? "warn" : "ok" },
+        { id: noBk ? "nobackup" : "all", label: this._t("kpi_backups"), val: `${withBk}/${total}`, cls: noBk ? "warn" : "ok" },
+        { id: "problems", label: this._t("kpi_problems"), val: `${problemCount} / ${diffCount}`, cls: problemCount || diffCount ? "warn" : "ok" },
         { id: "online", label: this._t("kpi_online"), val: online, cls: "ok" },
         { id: "offline", label: this._t("kpi_offline"), val: offline, cls: offline ? "err" : "ok" },
         { id: "faulty", label: this._t("kpi_faulty"), val: faulty, cls: faulty ? "warn" : "ok" },
-        { id: "nobackup", label: this._t("kpi_backups"), val: `${withBk}/${total}`, cls: noBk ? "warn" : "ok" },
         { id: "upgrade", label: this._t("kpi_upgrades"), val: upgrades, cls: upgrades ? "warn" : "ok" },
         { id: "re", label: this._t("kpi_re"), val: reCount, cls: "info" },
       ];
@@ -1618,7 +1648,11 @@ class ShellyGuardPanel extends HTMLElement {
           const macs = [...this._selected];
           if (!confirm(this._t("batch_confirm_restore", { n: macs.length }))) return;
           const r = await this._callAction("batch_restore", { action: "batch_restore", macs, dry_run: false }, (res) =>
-            this._t("batch_done_restore", { ok: res?.ok_count ?? 0, fail: res?.fail_count ?? 0 })
+            this._t("batch_done_restore", {
+              ok: res?.ok_count ?? 0,
+              skip: res?.skipped_count ?? 0,
+              fail: res?.fail_count ?? 0,
+            })
           );
           if (r) {
             this._selected.clear();
@@ -2090,7 +2124,7 @@ class ShellyGuardPanel extends HTMLElement {
               <ha-icon icon="mdi:content-save-check" class="${bkBusy ? "spin" : ""}" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("btn_backup_now"))}
             </button>
             <button class="btn sm ${this._modal.showRestore ? "primary" : ""}" id="m-act-restore" ${isReplaced ? "disabled" : ""} title="${this._esc(this._t("btn_restore_title"))}">
-              <ha-icon icon="mdi:backup-restore" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("btn_restore"))}
+              <ha-icon icon="mdi:swap-horizontal" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("btn_restore_adv"))}
             </button>
             <button class="btn sm ${d.config_changed ? "warn-btn" : ""}" id="m-act-compare" ${!d.has_backup ? "disabled" : ""} title="${this._esc(this._t("btn_compare_title"))}">
               <ha-icon icon="mdi:file-compare" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("btn_compare"))}${d.config_changed ? ` (${d.config_diff_count || 1})` : ""}
@@ -2121,7 +2155,57 @@ class ShellyGuardPanel extends HTMLElement {
               <input type="checkbox" id="m-flag-autobk" ${d.auto_backup_on_change === true ? "checked" : ""} ${isReplaced || d.backup_enabled === false ? "disabled" : ""} />
               <span>${this._esc(this._t("lbl_auto_bk_change"))}</span>
             </label>
+            <label class="flag-toggle">
+              <input type="checkbox" id="m-flag-autorst" ${d.auto_restore_enabled === true ? "checked" : ""} ${isReplaced ? "disabled" : ""} />
+              <span>${this._esc(this._t("lbl_auto_restore"))}</span>
+            </label>
             <div class="flag-hint">${this._esc(this._t("bk_flags_hint"))}</div>
+          </div>
+
+          <div class="modal-section" style="margin-top:10px;padding-top:10px">
+            <div class="sec-title">${this._esc(this._t("sec_saved_backups"))}</div>
+            ${(() => {
+              const ownBks = this._backupsCache[d.mac];
+              if (!Array.isArray(ownBks)) {
+                return `<div class="modal-sub" style="margin-bottom:0">${this._esc(this._t("opt_loading_versions"))}</div>`;
+              }
+              const dated = ownBks.filter((b) => !b.is_latest);
+              const listToShow = dated.length ? dated : ownBks;
+              if (!listToShow.length) {
+                return `<div class="modal-sub" style="margin-bottom:0">${this._esc(this._t("bk_list_empty"))}</div>`;
+              }
+              return `<div class="bk-list">${listToShow
+                .map((b, idx) => {
+                  const dg = (b.digest || "").slice(0, 8) || "—";
+                  const ts = this._fmtFullDate(b.saved_at) || b.file;
+                  const fwTag = b.fw ? `<span class="badge cfg">FW ${this._esc(b.fw)}</span>` : "";
+                  const trigTag =
+                    b.trigger === "manual"
+                      ? `<span class="badge ok">${this._esc(this._t("tag_manual"))}</span>`
+                      : `<span class="badge flag-off">${this._esc(this._t("tag_auto"))}</span>`;
+                  const latestTag = idx === 0 ? `<span class="badge re">Latest</span>` : "";
+                  return `<div class="bk-row">
+                    <div class="bk-row-info">
+                      <strong>${this._esc(ts)}</strong>
+                      <code>#${this._esc(dg)}</code>
+                      ${fwTag}${trigTag}${latestTag}
+                    </div>
+                    <div class="bk-row-actions">
+                      <button class="btn sm" data-bk-cmp="${this._esc(b.file)}" title="${this._esc(this._t("btn_compare_title"))}">
+                        <ha-icon icon="mdi:file-compare" style="--mdc-icon-size:14px"></ha-icon>
+                      </button>
+                      <button class="btn sm" data-bk-dry="${this._esc(b.file)}" ${rstDryBusy || rstNowBusy || isReplaced ? "disabled" : ""} title="${this._esc(this._t("btn_dry_run"))}">
+                        <ha-icon icon="mdi:eye-check-outline" style="--mdc-icon-size:14px"></ha-icon>
+                      </button>
+                      <button class="btn sm warn-btn" data-bk-rst="${this._esc(b.file)}" ${rstNowBusy || rstDryBusy || isReplaced ? "disabled" : ""}>
+                        <ha-icon icon="mdi:backup-restore" style="--mdc-icon-size:14px"></ha-icon> ${this._esc(this._t("btn_restore"))}
+                      </button>
+                    </div>
+                  </div>`;
+                })
+                .join("")}</div>`;
+            })()}
+            ${!this._modal.showRestore ? rOutHtml : ""}
           </div>
           ${restoreBoxHtml}
 
@@ -2291,6 +2375,7 @@ class ShellyGuardPanel extends HTMLElement {
 
       const flagBkEl = bg.querySelector("#m-flag-bk");
       const flagAutoEl = bg.querySelector("#m-flag-autobk");
+      const flagAutoRstEl = bg.querySelector("#m-flag-autorst");
       if (flagBkEl) {
         flagBkEl.addEventListener("change", async (e) => {
           await this._callAction(
@@ -2309,6 +2394,50 @@ class ShellyGuardPanel extends HTMLElement {
           );
         });
       }
+      if (flagAutoRstEl) {
+        flagAutoRstEl.addEventListener("change", async (e) => {
+          await this._callAction(
+            `flags_${d.mac}`,
+            { action: "set_backup_flags", mac: d.mac, auto_restore_enabled: Boolean(e.target.checked) },
+            () => this._t("toast_flags_saved", { name: d.name })
+          );
+        });
+      }
+
+      bg.querySelectorAll("[data-bk-cmp]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          this._openCompareModal(d.mac, btn.dataset.bkCmp, "__live__");
+        });
+      });
+      bg.querySelectorAll("[data-bk-dry]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const ver = btn.dataset.bkDry;
+          const r = await this._callAction(
+            `rstdry_${d.mac}`,
+            { action: "restore", mac: d.mac, version: ver, dry_run: true },
+            (res) => (res?.ok ? this._t("toast_restore_dry", { name: d.name, ok: (res.done || []).length }) : null)
+          );
+          if (r && this._modal?.type === "meta") {
+            this._modal.restoreOutput = r;
+            this._renderModal();
+          }
+        });
+      });
+      bg.querySelectorAll("[data-bk-rst]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const ver = btn.dataset.bkRst;
+          if (!confirm(this._t("confirm_restore", { ver, name: d.name }))) return;
+          const r = await this._callAction(
+            `rstnow_${d.mac}`,
+            { action: "restore", mac: d.mac, version: ver, dry_run: false },
+            (res) => (res?.ok ? this._t("toast_restore_done", { name: d.name, ok: (res.done || []).length }) : null)
+          );
+          if (r && this._modal?.type === "meta") {
+            this._modal.restoreOutput = r;
+            this._renderModal();
+          }
+        });
+      });
 
       const upgBtn = bg.querySelector("#m-act-upgrade");
       if (upgBtn && d.update_entity) {
@@ -2847,6 +2976,22 @@ class ShellyGuardPanel extends HTMLElement {
             <div id="gs-status-slot">${resHtml}</div>
           </div>
 
+          <div class="sec-title">${this._esc(this._t("global_sec_sg"))}</div>
+          <div class="gs-list" style="margin-bottom:14px">
+            <div class="gs-row">
+              <div class="gs-info">
+                <div class="gs-label">${this._esc(this._t("global_lbl_keep"))}</div>
+                <div class="gs-desc">${this._esc(this._t("global_desc_keep"))}</div>
+              </div>
+              <div class="gs-ctrl">
+                <input type="number" id="gs-keep-versions" min="1" max="100" value="${this._esc(this._data?.keep_versions ?? 15)}" style="width:90px" ${busyKey ? "disabled" : ""} />
+                <button class="btn sm primary" id="gs-save-keep" ${busyKey ? "disabled" : ""}>
+                  <ha-icon icon="mdi:content-save" style="--mdc-icon-size:15px"></ha-icon> ${this._esc(this._t("global_btn_save_keep"))}
+                </button>
+              </div>
+            </div>
+          </div>
+
           <label class="gs-dry-bar">
             <input type="checkbox" id="gs-dry-run" ${dryRun ? "checked" : ""} ${busyKey ? "disabled" : ""} />
             <span>${this._esc(this._t("global_dry_run"))}</span>
@@ -2871,6 +3016,23 @@ class ShellyGuardPanel extends HTMLElement {
         this._modal = null;
         this._renderModal();
       });
+
+      const saveKeepBtn = bg.querySelector("#gs-save-keep");
+      if (saveKeepBtn) {
+        saveKeepBtn.addEventListener("click", async () => {
+          const inp = bg.querySelector("#gs-keep-versions");
+          const val = parseInt(inp?.value || "15", 10);
+          if (Number.isNaN(val) || val < 1 || val > 100) {
+            this._showToast(this._t("toast_error", { err: "1–100" }), "err");
+            return;
+          }
+          await this._callAction(
+            "keep_versions",
+            { action: "set_keep_versions", keep_versions: val },
+            (r) => (r?.ok ? this._t("toast_keep_saved", { n: r.keep_versions }) : null)
+          );
+        });
+      }
 
       bg.querySelector("#gs-dry-run").addEventListener("change", (e) => {
         this._captureModalDraft();

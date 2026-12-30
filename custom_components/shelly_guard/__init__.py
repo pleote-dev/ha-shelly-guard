@@ -172,7 +172,11 @@ class ShellyGuardActionView(HomeAssistantView):
                 mac=str(body.get("mac") or ""),
                 backup_enabled=body.get("backup_enabled"),
                 auto_backup_on_change=body.get("auto_backup_on_change"),
+                auto_restore_enabled=body.get("auto_restore_enabled"),
             )
+            return self.json(res)
+        if act == "set_keep_versions":
+            res = await manager.async_set_keep_versions(body.get("keep_versions"))
             return self.json(res)
         if act == "compare_backups":
             res = await manager.async_compare_backups(
@@ -319,6 +323,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             mac=call.data.get("mac", ""),
             backup_enabled=call.data.get("backup_enabled"),
             auto_backup_on_change=call.data.get("auto_backup_on_change"),
+            auto_restore_enabled=call.data.get("auto_restore_enabled"),
         )
 
     async def _svc_confirm_new(call: ServiceCall) -> None:

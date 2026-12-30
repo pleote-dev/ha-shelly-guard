@@ -819,19 +819,46 @@ def reset_by_input_enabled(payload: dict[str, Any]) -> bool:
     )
 
 
-def gen1_looks_factory(settings: dict[str, Any], backup_settings: dict[str, Any] | None) -> bool:
+def _is_factory_default_name(name: Any, mac: Any = None) -> bool:
+    """Return True if device name is empty or matches Shelly's standard factory-reset pattern (shelly*-<MAC>)."""
+    s = str(name or "").strip()
+    if not s:
+        return True
+    m = norm_mac(mac) if mac else None
+    if m:
+        up = s.upper()
+        if up.startswith("SHELLY") and (up.endswith(m[-6:]) or up.endswith(m)):
+            return True
+    return False
+
+
+def gen1_looks_factory(
+    settings: dict[str, Any],
+    backup_settings: dict[str, Any] | None,
+    mac: Any = None,
+) -> bool:
     if not backup_settings:
         return False
-    return bool(backup_settings.get("name")) and not settings.get("name")
+    had_name = backup_settings.get("name")
+    now_name = settings.get("name")
+    if not had_name or _is_factory_default_name(had_name, mac):
+        return False
+    return _is_factory_default_name(now_name, mac)
 
 
-def gen2_looks_factory(cur_wrap: dict[str, Any], backup_wrap: dict[str, Any] | None) -> bool:
-    """Return True only when both device name and shelly_guard KVS marker were lost."""
+def gen2_looks_factory(
+    cur_wrap: dict[str, Any],
+    backup_wrap: dict[str, Any] | None,
+    mac: Any = None,
+) -> bool:
+    """Return True only when both device name reverted to empty/factory-default and shelly_guard KVS marker was lost."""
     if not backup_wrap:
         return False
     had_name = ((backup_wrap.get("config") or {}).get("sys") or {}).get("device", {}).get("name")
     now_name = ((cur_wrap.get("config") or {}).get("sys") or {}).get("device", {}).get("name")
-    if not (bool(had_name) and not now_name):
+    if not had_name or _is_factory_default_name(had_name, mac):
+        return False
+    if not _is_factory_default_name(now_name, mac):
         return False
     backup_kvs = backup_wrap.get("kvs")
     cur_kvs = cur_wrap.get("kvs")
@@ -846,14 +873,17 @@ def payload_looks_factory(payload: dict[str, Any] | None, backup: dict[str, Any]
     if not payload or not backup:
         return False
     gen = int(payload.get("gen") or 1)
+    mac = payload.get("mac") or backup.get("mac")
     if gen == 1:
         return gen1_looks_factory(
             (payload.get("config") or {}).get("settings") or {},
             (backup.get("config") or {}).get("settings"),
+            mac=mac,
         )
     return gen2_looks_factory(
         payload.get("config") or {},
         backup.get("config"),
+        mac=mac,
     )
 
 
@@ -1113,6 +1143,7 @@ def build_device_row(
         "backup_count": int(backup_count) if backup_count is not None else (1 if has_bk else 0),
         "backup_enabled": bool(m.get("backup_enabled", True)),
         "auto_backup_on_change": bool(m.get("auto_backup_on_change", False)),
+        "auto_restore_enabled": bool(m.get("auto_restore_enabled", False)),
         "config_changed": bool(config_changed),
         "config_diff_count": int(config_diff_count),
         "config_diff_preview": list(config_diff_preview or [])[:5],
