@@ -14,7 +14,7 @@
 
 ---
 
-![Shelly Guard Dashboard](https://github.com/user-attachments/assets/ed0b7c7c-1d2a-4013-9b24-c20e671d26d8)
+![Shelly Guard Dashboard](images/dashboard.jpg)
 
 ---
 
@@ -25,9 +25,12 @@
 ## Funcionalidades
 
 * **Configuração 100% pela UI (HACS):** instalação via HACS e configuração direta em *Definições → Dispositivos e Serviços* (Config Flow e Opções traduzidos em Português e Inglês).
-* **Backup automático versionado:** guarda a configuração completa de todos os Shellys integrados no Home Assistant (nomes, perfis, relés/estores, ações, scripts, schedules, webhooks e KVS), criando uma nova versão apenas quando existe alteração.
+* **Backup automático versionado (1 backup automático por versão de firmware):** guarda a configuração completa de todos os Shellys integrados no Home Assistant (nomes, perfis, relés/estores, ações, scripts, schedules, webhooks e KVS). Usa um hash estável apenas dos campos configuráveis (ignorando campos voláteis como `time`/`unixtime`) para manter apenas o backup automático **mais antigo** quando não existem alterações (preservando a data/hora real desde quando a configuração está ativa). Upgrades apenas de firmware mantêm sempre o backup da versão anterior e criam 1 backup automático na nova versão; backups extra na mesma versão podem ser feitos manualmente a qualquer momento via **Backup Now**.
+* **Política de Backup por Dispositivo & Predefinições Seguras:** cada dispositivo tem flags individuais para **Permitir backups**, **Backup automático ao detetar alterações** (predefinido a `Desligado` para nunca sobrescrever alterações manuais sem revisão — sinalizando antes as diferenças) e **Permitir Auto-Restore** (predefinido a `Desligado`; só atua em reset de fábrica acidental com nome standard + marcador KVS `shelly_guard` perdido, ou quando selecionado para Restore em lote).
+* **Comparação Lado a Lado de Configurações:** compara qualquer backup guardado com outro snapshot ou com o estado **atual (Live)** do dispositivo lado a lado, com filtro *Mostrar apenas diferenças*, ocultação de passwords/chaves e atalhos para **Guardar Atual como Backup** ou **Restaurar Backup da Esquerda**.
+* **Restauro Seguro com Verificação Prévia de Conflito de IP na LAN e Acessibilidade:** antes de restaurar um backup que altere um IP estático, o Shelly Guard verifica se o IP destino está livre na rede local (HTTP `/shelly`, portas TCP, `ping`, tabela ARP e inventário HA) e bloqueia o restauro com aviso claro se o IP já estiver em uso. Valida também previamente se o dispositivo responde e mascara credenciais nos logs de erro.
 * **Hardening automático:** desativa o *factory reset* por interruptor/input (evita resets acidentais ao carregar 5× no interruptor) e garante que cada dispositivo tem nome definido.
-* **Deteção de Reset & Auto-Restore:** deteta dispositivos que voltaram em modo de fábrica (exigindo perda simultânea do nome e do marcador KVS `shelly_guard` em Gen2+ antes de restaurar automaticamente; em Gen1 notifica para restauro manual) e restaura a configuração a partir do último backup (incluindo IP estático e autenticação).
+* **Deteção de Reset & Auto-Restore:** deteta dispositivos que voltaram em modo de fábrica (exigindo nome vazio/standard `shelly*-<MAC>` e perda do marcador KVS `shelly_guard` em Gen2+, além da flag Auto-Restore ativa no dispositivo; em Gen1 notifica para restauro manual) e restaura a configuração a partir do backup (incluindo IP estático e autenticação).
 * **Deteção de AP de reset via vizinhos:** se um Shelly ficar offline, pede aos Shellys Gen2+ vizinhos um `WiFi.Scan` e notifica qual o SSID de recuperação (`Shelly...`) e perto de que dispositivo está.
 * **Suporte completo a Range Extender (Gen2+/Pro):**
   * Respeita `host:port` (porta NAT `mport`) em todas as operações;
@@ -36,17 +39,18 @@
 * **Lista de Avariados & Assistente de Novos Shellys:**
   * Marca manualmente qualquer dispositivo como **Avariado** (preservando o último backup e os dados de fatura/garantia mesmo que seja removido do HA);
   * Sempre que entra **qualquer Shelly novo** no Home Assistant, abre um assistente que permite preencher logo **data de compra, garantia, loja, fatura e notas** e escolher se é um **dispositivo novo** (aplicando proteção e fazendo o primeiro backup) ou se vem **substituir um dispositivo da lista de Avariados/Offline** (restaurando automaticamente o backup no equipamento novo e arquivando o antigo como *Substituído*).
-* **Menu Individual por Dispositivo (Backup Now, Restore por Versão, Check & Garantia):**
-  * Mostra para cada Shelly a data/hora exata do último backup, o hash SHA-256 (`digest`), o número de versões históricas guardadas e o estado da proteção contra reset por interruptor;
-  * Botões individuais para **Check**, **Backup Now** (com confirmação imediata se houve alterações de parâmetros gravadas num novo snapshot), **Restore** (escolha entre o último backup ou versões datadas anteriores, **Simular / Dry Run** e **Restaurar Agora** com IP opcional), **Upgrade de Firmware** e **Web UI**;
+* **Menu Individual por Dispositivo (Backup Now, Restore por Backup, Comparar, Logs & Garantia):**
+  * Mostra para cada Shelly a data/hora exata do último backup, o hash SHA-256 (`digest`), o número de versões guardadas, o estado da proteção contra reset por interruptor e as flags da **Política de Backup do Dispositivo**;
+  * Lista todos os **Backups Guardados** (`[Auto]` / `[Manual]`, data/hora, hash e versão de firmware) com botões diretos em frente a cada backup para **Comparar**, **Simular (Dry Run)** e **Restore**, permitindo escolher exatamente qual o backup a restaurar (além da opção **Outro dispositivo / IP** para substituição de hardware ou override de IP);
+  * Apresenta os **Logs Recentes do Dispositivo** (incluindo registo deduplicado quando se mantém o backup mais antigo e detalhes técnicos de ligação);
   * Guarda **data de compra**, **duração da garantia** (36 meses por defeito), **vendedor/loja**, **nº de fatura** e notas (em `/share/shelly_guard/metadata.json`), destacando loja + fatura nos dispositivos avariados para pedidos de RMA.
-* **Menu de Configurações Globais (Alterações em Massa):**
-  * Botão **Config. Globais** no cabeçalho do dashboard (ao lado de **Reload**) com resumo em tempo real dos valores detetados em todos os dispositivos;
-  * Botões individuais **Aplicar a Todos** (com opção de **Simular / Dry Run**) para **DNS** e **Gateway** (apenas dispositivos com IP estático, ignorando DHCP em segurança), **Proteção contra Reset por Interruptor**, **Servidor SNTP/NTP**, **Fuso Horário**, **Modo Eco**, **Shelly Cloud**, **Bluetooth (BLE · Gen2+)** e **Descoberta Local (mDNS)** — atualizando automaticamente os backups após cada alteração.
-* **Dashboard dedicado na barra lateral (`Shelly Guard`):**
-  * Servido diretamente pela integração via API autenticada (`/api/shelly_guard/state`), com tradução automática **Português / Inglês** consoante o idioma do utilizador no Home Assistant;
-  * Atalhos no header para **Config. Globais**, **Reload**, **Backup All** e **Check Completo**;
-  * KPIs clicáveis, filtros rápidos, pesquisa em tempo real, links diretos `http://host:port`, firmware atual com botão **Upgrade** (ativo apenas quando há atualização disponível) e botão **Check** individual.
+* **Menu de Configurações Globais (Retenção & Alterações em Massa):**
+  * Permite definir o **Máximo de backups por dispositivo** (`1–100`) diretamente nas Configurações Globais;
+  * Botões individuais **Aplicar a Todos** (com opção de **Simular / Dry Run**) para **DNS** e **Gateway** (apenas dispositivos com IP estático, ignorando DHCP e dispositivos com configuração de rede incompleta em segurança), **Proteção contra Reset por Interruptor**, **Servidor SNTP/NTP**, **Fuso Horário**, **Modo Eco**, **Shelly Cloud**, **Bluetooth (BLE · Gen2+)** e **Descoberta Local (mDNS)**.
+* **Dashboard dedicado na barra lateral para Administradores (`Shelly Guard`):**
+  * Painel lateral, endpoints HTTP e serviços restritos a administradores, com tradução automática **Português / Inglês** consoante o idioma do utilizador no Home Assistant;
+  * Atalhos no cabeçalho para **Config. Globais**, **Reload**, **Backup** e **Restore** aplicados aos dispositivos selecionados (pedindo para selecionar quando nenhum está marcado), e **Check Completo** (verifica o estado e sinaliza diferenças sem sobrescrever backups);
+  * KPIs compactos e clicáveis (**Backup / Dispositivos**, **Problemas / Dif.**, Online, Offline, Avariados, Upgrades, Range Extender), filtros rápidos, pesquisa em tempo real, seleção múltipla com ações em lote, **colunas ordenáveis e redimensionáveis com persistência por utilizador/dispositivo**, barras de deslocação finas, mensagens amigáveis clicáveis em dispositivos offline que abrem diretamente os logs, links `http://host:port` e botões **Upgrade** / **Check**.
 * **Integrações opcionais:** sincronização de nomes/áreas com **NetAlertX** (configurável nas Opções), auditoria de scripts/webhooks duplicados e gestão de reservas DHCP em routers **ASUS** (usando credenciais opcionais configuradas nas Opções).
 
 ---
@@ -87,6 +91,7 @@ Copia a pasta `custom_components/shelly_guard` para `/config/custom_components/s
 | `shelly_guard.sync_netalertx` | Envia nomes e áreas do HA para o NetAlertX (se configurado nas Opções). |
 | `shelly_guard.set_metadata` | Guarda data de compra, garantia, vendedor, nº de fatura e notas de um dispositivo. |
 | `shelly_guard.set_lifecycle` | Marca um dispositivo como `active`, `faulty` (avariado) ou `replaced` (substituído). |
+| `shelly_guard.set_backup_flags` | Configura por dispositivo as flags `backup_enabled`, `auto_backup_on_change` e `auto_restore_enabled`. |
 | `shelly_guard.confirm_new_device` | Confirma um Shelly recém-detetado como dispositivo novo. |
 | `shelly_guard.replace_device` | Restaura o backup de `old_mac` para `new_mac` e arquiva o dispositivo antigo como substituído. |
 | `shelly_guard.apply_global_setting` | Aplica uma configuração global (`dns`, `gateway`, `disable_switch_reset`, `sntp_server`, `timezone`, `eco_mode`, `cloud_enabled`, `ble_enabled`, `discoverable`) em todos os Shellys ativos acessíveis (suporta `dry_run`). |

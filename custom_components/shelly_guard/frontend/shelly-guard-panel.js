@@ -562,6 +562,10 @@ class ShellyGuardPanel extends HTMLElement {
     this._loading = false;
     this._search = "";
     this._filter = "all";
+    this._sortCol = null;
+    this._sortDir = "asc";
+    this._colWidths = {};
+    this._prefsLoadedFor = null;
     this._busy = {};
     this._toast = null;
     this._toastTimer = null;
@@ -610,12 +614,60 @@ class ShellyGuardPanel extends HTMLElement {
     }
   }
 
+  _prefsKey() {
+    const uid = this._hass?.user?.id || "default";
+    return `shelly_guard_ui_prefs_${uid}`;
+  }
+
+  _loadUiPrefs() {
+    const key = this._prefsKey();
+    if (this._prefsLoadedFor === key) return;
+    this._prefsLoadedFor = key;
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        if (["device", "backup", "config", "warranty", "firmware"].includes(parsed.sortCol)) {
+          this._sortCol = parsed.sortCol;
+        } else if (parsed.sortCol === null) {
+          this._sortCol = null;
+        }
+        if (parsed.sortDir === "asc" || parsed.sortDir === "desc") {
+          this._sortDir = parsed.sortDir;
+        }
+        if (parsed.colWidths && typeof parsed.colWidths === "object") {
+          const clean = {};
+          for (const [col, w] of Object.entries(parsed.colWidths)) {
+            const n = Number(w);
+            if (Number.isFinite(n) && n >= 80 && n <= 800) clean[col] = Math.round(n);
+          }
+          this._colWidths = clean;
+        }
+      }
+    } catch (_) {}
+  }
+
+  _saveUiPrefs() {
+    try {
+      localStorage.setItem(
+        this._prefsKey(),
+        JSON.stringify({
+          sortCol: this._sortCol,
+          sortDir: this._sortDir,
+          colWidths: this._colWidths,
+        })
+      );
+    } catch (_) {}
+  }
+
   set hass(hass) {
     const first = !this._hass;
     const newLang = this._detectLang(hass);
     const langChanged = this._rendered && newLang !== this._lang;
     this._lang = newLang;
     this._hass = hass;
+    this._loadUiPrefs();
 
     if (langChanged) {
       this._captureModalDraft();
@@ -1119,13 +1171,62 @@ class ShellyGuardPanel extends HTMLElement {
           border: 1px solid var(--divider-color, rgba(255,255,255,0.08));
           border-radius: 14px; overflow: hidden;
         }
-        .table-scroll { overflow-x: auto; }
+        .table-scroll {
+          overflow-x: auto;
+          scrollbar-width: thin;
+          scrollbar-color: rgba(255,255,255,0.22) transparent;
+        }
+        .table-scroll::-webkit-scrollbar,
+        .modal::-webkit-scrollbar,
+        .bk-list::-webkit-scrollbar,
+        .dev-logs::-webkit-scrollbar,
+        .cmp-table-wrap::-webkit-scrollbar { width: 6px; height: 6px; }
+        .table-scroll::-webkit-scrollbar-track,
+        .modal::-webkit-scrollbar-track,
+        .bk-list::-webkit-scrollbar-track,
+        .dev-logs::-webkit-scrollbar-track,
+        .cmp-table-wrap::-webkit-scrollbar-track { background: transparent; }
+        .table-scroll::-webkit-scrollbar-thumb,
+        .modal::-webkit-scrollbar-thumb,
+        .bk-list::-webkit-scrollbar-thumb,
+        .dev-logs::-webkit-scrollbar-thumb,
+        .cmp-table-wrap::-webkit-scrollbar-thumb {
+          background: rgba(255,255,255,0.2); border-radius: 999px;
+        }
+        .table-scroll::-webkit-scrollbar-thumb:hover,
+        .modal::-webkit-scrollbar-thumb:hover,
+        .bk-list::-webkit-scrollbar-thumb:hover,
+        .dev-logs::-webkit-scrollbar-thumb:hover,
+        .cmp-table-wrap::-webkit-scrollbar-thumb:hover {
+          background: rgba(255,255,255,0.38);
+        }
+        .modal, .bk-list, .dev-logs, .cmp-table-wrap {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(255,255,255,0.22) transparent;
+        }
         table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
         th {
           text-align: left; font-size: 0.73rem; text-transform: uppercase; letter-spacing: 0.04em;
           color: var(--secondary-text-color, #9e9e9e); padding: 12px 13px;
           border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.1)); white-space: nowrap;
         }
+        th.th-sort { cursor: pointer; user-select: none; transition: color 0.15s ease; position: relative; }
+        th.th-sort:hover { color: var(--primary-text-color, #fff); }
+        th.th-sort.active { color: var(--primary-color, #03a9f4); }
+        .sort-arrow {
+          display: inline-block; margin-left: 4px; font-size: 0.68rem; opacity: 0.45; vertical-align: middle;
+        }
+        th.th-sort.active .sort-arrow { opacity: 1; }
+        .col-resizer {
+          position: absolute; top: 0; right: 0; width: 9px; height: 100%;
+          cursor: col-resize; touch-action: none; z-index: 2;
+        }
+        .col-resizer::after {
+          content: ""; position: absolute; top: 22%; bottom: 22%; right: 3px; width: 2px;
+          border-radius: 2px; background: transparent; transition: background 0.15s ease;
+        }
+        th:hover .col-resizer::after,
+        .col-resizer.resizing::after { background: var(--primary-color, #03a9f4); }
         td { padding: 10px 13px; border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.06)); vertical-align: middle; }
         tr:last-child td { border-bottom: none; }
         tr:hover td { background: rgba(255,255,255,0.025); }
@@ -1622,6 +1723,34 @@ class ShellyGuardPanel extends HTMLElement {
       return true;
     });
 
+    if (this._sortCol) {
+      const dir = this._sortDir === "desc" ? -1 : 1;
+      const cmpStr = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { sensitivity: "base", numeric: true });
+      filtered.sort((a, b) => {
+        let res = 0;
+        if (this._sortCol === "device") {
+          res = cmpStr(a.name, b.name);
+        } else if (this._sortCol === "backup") {
+          const av = a.backup_at || "";
+          const bv = b.backup_at || "";
+          if (!av && bv) return 1;
+          if (av && !bv) return -1;
+          res = av.localeCompare(bv);
+        } else if (this._sortCol === "config") {
+          res = cmpStr(a.config_type || `Gen${a.gen}`, b.config_type || `Gen${b.gen}`);
+        } else if (this._sortCol === "warranty") {
+          const av = a.warranty_until || "";
+          const bv = b.warranty_until || "";
+          if (!av && bv) return 1;
+          if (av && !bv) return -1;
+          res = av.localeCompare(bv);
+        } else if (this._sortCol === "firmware") {
+          res = cmpStr(a.installed, b.installed);
+        }
+        return res !== 0 ? res * dir : cmpStr(a.name, b.name);
+      });
+    }
+
     const batchEl = this.shadowRoot.getElementById("sg-batch");
     const validMacs = new Set(devs.map((d) => d.mac));
     for (const sm of [...this._selected]) {
@@ -1821,22 +1950,96 @@ class ShellyGuardPanel extends HTMLElement {
     const allSelected =
       selectableFiltered.length > 0 && selectableFiltered.every((d) => this._selected.has(d.mac));
 
+    const thSort = (col, labelKey) => {
+      const active = this._sortCol === col;
+      const arrow = active ? (this._sortDir === "asc" ? "▲" : "▼") : "⇅";
+      const w = this._colWidths[col];
+      const wStyle = w ? `style="width:${w}px;min-width:${w}px"` : "";
+      return `<th class="th-sort ${active ? "active" : ""}" data-sort-col="${col}" ${wStyle}>${this._esc(this._t(labelKey))}<span class="sort-arrow">${arrow}</span><span class="col-resizer" data-resize-col="${col}" title="Drag to resize · Double-click to reset"></span></th>`;
+    };
+
+    const hasCustomWidths = Object.keys(this._colWidths).length > 0;
     tableEl.innerHTML = `
-      <table>
+      <table style="${hasCustomWidths ? "table-layout:fixed" : ""}">
         <thead>
           <tr>
-            <th style="width:28px;padding-right:4px"><input type="checkbox" class="sg-chk" id="sg-sel-all" ${allSelected ? "checked" : ""} /></th>
-            <th>${this._esc(this._t("th_device"))}</th>
-            <th>${this._esc(this._t("th_backup"))}</th>
-            <th>${this._esc(this._t("th_config"))}</th>
-            <th>${this._esc(this._t("th_warranty"))}</th>
-            <th>${this._esc(this._t("th_firmware"))}</th>
-            <th style="text-align:right">${this._esc(this._t("th_actions"))}</th>
+            <th style="width:34px;min-width:34px;padding-right:4px"><input type="checkbox" class="sg-chk" id="sg-sel-all" ${allSelected ? "checked" : ""} /></th>
+            ${thSort("device", "th_device")}
+            ${thSort("backup", "th_backup")}
+            ${thSort("config", "th_config")}
+            ${thSort("warranty", "th_warranty")}
+            ${thSort("firmware", "th_firmware")}
+            <th style="text-align:right;width:185px;min-width:170px">${this._esc(this._t("th_actions"))}</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
       </table>
     `;
+
+    tableEl.querySelectorAll("th[data-sort-col]").forEach((th) => {
+      th.addEventListener("click", (e) => {
+        if (e.target.closest(".col-resizer")) return;
+        const col = th.dataset.sortCol;
+        if (this._sortCol === col) {
+          this._sortDir = this._sortDir === "asc" ? "desc" : "asc";
+        } else {
+          this._sortCol = col;
+          this._sortDir = col === "backup" ? "desc" : "asc";
+        }
+        this._saveUiPrefs();
+        this._renderBody();
+      });
+    });
+
+    tableEl.querySelectorAll(".col-resizer[data-resize-col]").forEach((handle) => {
+      handle.addEventListener("click", (e) => e.stopPropagation());
+      handle.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        const col = handle.dataset.resizeCol;
+        delete this._colWidths[col];
+        this._saveUiPrefs();
+        this._renderBody();
+      });
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const col = handle.dataset.resizeCol;
+        const th = handle.closest("th");
+        if (!th) return;
+        const table = th.closest("table");
+        if (table && Object.keys(this._colWidths).length === 0) {
+          table.querySelectorAll("th[data-sort-col]").forEach((otherTh) => {
+            const c = otherTh.dataset.sortCol;
+            const rw = Math.max(80, Math.round(otherTh.getBoundingClientRect().width));
+            this._colWidths[c] = rw;
+            otherTh.style.width = `${rw}px`;
+            otherTh.style.minWidth = `${rw}px`;
+          });
+          table.style.tableLayout = "fixed";
+        }
+        const startX = e.clientX;
+        const startW = Math.round(th.getBoundingClientRect().width);
+        handle.classList.add("resizing");
+        handle.setPointerCapture?.(e.pointerId);
+
+        const onMove = (ev) => {
+          const nextW = Math.max(80, Math.min(800, Math.round(startW + (ev.clientX - startX))));
+          th.style.width = `${nextW}px`;
+          th.style.minWidth = `${nextW}px`;
+          this._colWidths[col] = nextW;
+        };
+        const onUp = () => {
+          handle.classList.remove("resizing");
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          this._saveUiPrefs();
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      });
+    });
 
     const selAllEl = tableEl.querySelector("#sg-sel-all");
     if (selAllEl) {

@@ -14,7 +14,7 @@
 
 ---
 
-![Shelly Guard Dashboard](https://github.com/user-attachments/assets/ed0b7c7c-1d2a-4013-9b24-c20e671d26d8)
+![Shelly Guard Dashboard](images/dashboard.jpg)
 
 ---
 
@@ -25,9 +25,12 @@
 ## Features
 
 * **100% UI-Configured (HACS):** Install via HACS and configure directly under *Settings → Devices & Services* (Config Flow & Options Flow, with English and Portuguese translations).
-* **Versioned Automatic Backups:** Backs up every Shelly device known to Home Assistant (full config, names, profiles, relays/covers, actions, scripts, schedules, webhooks, and KVS), keeping a new snapshot only when the configuration changes.
+* **Versioned Automatic Backups (1 Auto Snapshot per Firmware Version):** Backs up every Shelly device known to Home Assistant (full config, names, profiles, relays/covers, actions, scripts, schedules, webhooks, and KVS). Uses a stable configurable-fields digest (ignoring volatile runtime fields like `time`/`unixtime`) so identical configs always keep only the **oldest** automatic snapshot (preserving the true timestamp since the configuration was set). Firmware-only upgrades automatically preserve the previous firmware's backup and create 1 automatic snapshot for the new version; extra snapshots on the same firmware can be created manually anytime via **Backup Now**.
+* **Per-Device Backup Policy & Safe Defaults:** Each device has dedicated toggles for **Allow backups**, **Auto-backup when configuration changes** (defaults to `Off` so manual tweaks are never silently overwritten — instead, differences are flagged for review), and **Allow Auto-Restore** (defaults to `Off`; only triggers on accidental factory resets with standard name + missing `shelly_guard` KVS marker, or when explicitly selected for batch Restore).
+* **Side-by-Side Configuration Comparison:** Compare any saved backup against another snapshot or against the **live device** side by side, with a *Show only differences* toggle, secret masking, and one-click actions to **Save Live as Backup** or **Restore Left Backup**.
+* **Safe Restore with LAN IP Conflict & Reachability Pre-Flight Checks:** Before restoring a backup that changes a static IP, Shelly Guard probes the local network (HTTP `/shelly`, TCP ports, ping, ARP, and HA inventory) and blocks the restore with a clear warning if the target IP is already in use, avoiding IP collisions. Also checks device reachability first and redacts credentials from error logs.
 * **Automatic Hardening:** Disables *factory reset from switch/input* (preventing accidental resets from toggling a wall switch 5×) and ensures every device has a configured name.
-* **Factory-Reset Detection & Auto-Restore:** Detects devices that return in factory-default state (requiring both missing device name and missing `shelly_guard` KVS marker on Gen2+ before auto-restoring; notifying you for manual restore on Gen1) and restores their full configuration from the latest backup (including static IP and authentication).
+* **Factory-Reset Detection & Auto-Restore:** Detects devices that return in factory-default state (requiring both empty/standard `shelly*-<MAC>` name and missing `shelly_guard` KVS marker on Gen2+, plus per-device Auto-Restore enabled; notifying you for manual restore on Gen1) and restores their full configuration from backup (including static IP and authentication).
 * **Neighbor AP Scan for Reset Devices:** If a Shelly goes offline, asks nearby online Gen2+ Shellys to run `WiFi.Scan` and notifies you of its recovery SSID (`Shelly...`) and nearest neighbor.
 * **Full Range Extender Support (Gen2+/Pro):**
   * Uses `host:port` (NAT `mport`) across all operations;
@@ -36,17 +39,18 @@
 * **Faulty List & New Device Onboarding Wizard:**
   * Manually mark any device as **Faulty** (preserving its latest backup and invoice/warranty details even if removed from HA);
   * Whenever **any new Shelly** joins Home Assistant, an onboarding modal lets you immediately fill in its **purchase date, warranty, store, invoice, and notes** while choosing whether it is a **brand-new device** (running initial hardening + backup) or a **replacement for a faulty/offline device** (automatically restoring the old device's backup onto the new hardware and archiving the old unit as *Replaced*).
-* **Per-Device Menu (Backup Now, Versioned Restore, Check & Warranty):**
-  * Individual device modal displays exact backup timestamp, SHA-256 snapshot digest, version count, and switch-reset protection status;
-  * Direct per-device buttons for **Check**, **Backup Now** (with live confirmation of whether parameter changes created a new snapshot), **Restore** (choose latest or any historical snapshot, preview via **Dry Run**, or **Restore Now** with optional IP override), **Firmware Upgrade**, and **Web UI**;
+* **Per-Device Menu (Backup Now, Per-Backup Restore, Compare, Logs & Warranty):**
+  * Individual device modal displays exact backup timestamp, SHA-256 snapshot digest, version count, switch-reset protection status, and **Per-Device Backup Policy** toggles;
+  * Lists all **Saved Backups** (`[Auto]` / `[Manual]`, timestamp, hash, and firmware version) with inline **Compare**, **Dry Run**, and **Restore** buttons right next to each backup so you can pick the exact snapshot to restore (plus an **Other device / IP** option for hardware replacement or IP override);
+  * Displays **Recent Device Logs** per device (including deduplicated "kept oldest backup" and connection diagnostics);
   * Stores **purchase date**, **warranty duration** (default 36 months), **vendor/store**, **invoice number**, and notes per device (in `/share/shelly_guard/metadata.json`), highlighting store + invoice on faulty units for quick RMA claims.
-* **Global Settings Menu (Fleet-Wide Configuration):**
-  * Dedicated **Global Settings** button in the dashboard header (next to **Reload**) with live summaries of currently detected values across all devices;
-  * Individual **Apply to All** buttons (plus optional **Dry Run** simulation) for **DNS** and **Gateway** (static-IP devices only, safely skipping DHCP), **Switch Factory Reset Lock**, **SNTP/NTP server**, **Timezone**, **Eco Mode**, **Shelly Cloud**, **Bluetooth (BLE · Gen2+)**, and **Local Discovery (mDNS)** — automatically refreshing device backups after updates.
-* **Dedicated Sidebar Dashboard (`Shelly Guard`):**
-  * Automatically served by the integration via an authenticated API (`/api/shelly_guard/state`) with automatic **English / Portuguese** UI localization following your Home Assistant user language;
-  * Header shortcuts for **Global Settings**, **Reload**, **Backup All**, and **Full Check**;
-  * Clickable KPIs, quick filters, live search, direct `http://host:port` links, firmware version & active **Upgrade** button (enabled only when an update is available), and per-device **Check** button.
+* **Global Settings Menu (Retention & Fleet-Wide Configuration):**
+  * Configure **Max backups per device** (`1–100`) directly from Global Settings;
+  * Individual **Apply to All** buttons (plus optional **Dry Run** simulation) for **DNS** and **Gateway** (static-IP devices only, safely skipping DHCP and devices with incomplete network config), **Switch Factory Reset Lock**, **SNTP/NTP server**, **Timezone**, **Eco Mode**, **Shelly Cloud**, **Bluetooth (BLE · Gen2+)**, and **Local Discovery (mDNS)**.
+* **Dedicated Admin Sidebar Dashboard (`Shelly Guard`):**
+  * Admin-only sidebar panel, HTTP views, and services, with automatic **English / Portuguese** UI localization following your Home Assistant user language;
+  * Header shortcuts for **Global Settings**, **Reload**, selection-scoped **Backup** and **Restore** (prompting to select devices when none are checked), and **Full Check** (checks status and flags configuration differences without overwriting backups);
+  * Compact clickable KPIs (**Backup / Devices**, **Problems / Diffs**, Online, Offline, Faulty, Upgrades, Range Extender), quick filter chips, live search, multi-select checkboxes with batch actions, **sortable & resizable table columns persisted per user/device**, thin scrollbars, friendly clickable offline links jumping directly to device logs, direct `http://host:port` links, and active **Upgrade** / **Check** buttons.
 * **Optional Integrations:** Sync names/areas to **NetAlertX** (configured in Options), audit duplicate scripts/webhooks, and manage **ASUS Router** DHCP static reservations (using optional router credentials configured in Options).
 
 ---
@@ -87,6 +91,7 @@ Copy `custom_components/shelly_guard` into `/config/custom_components/shelly_gua
 | `shelly_guard.sync_netalertx` | Pushes HA device names and areas to NetAlertX (when configured in Options). |
 | `shelly_guard.set_metadata` | Saves purchase date, warranty months, vendor, invoice number, and notes for a device. |
 | `shelly_guard.set_lifecycle` | Marks a device as `active`, `faulty`, or `replaced`. |
+| `shelly_guard.set_backup_flags` | Configures per-device `backup_enabled`, `auto_backup_on_change`, and `auto_restore_enabled` flags. |
 | `shelly_guard.confirm_new_device` | Confirms a newly detected Shelly as a brand-new device. |
 | `shelly_guard.replace_device` | Restores backup from `old_mac` onto `new_mac` and archives the old device as replaced. |
 | `shelly_guard.apply_global_setting` | Applies a single global setting (`dns`, `gateway`, `disable_switch_reset`, `sntp_server`, `timezone`, `eco_mode`, `cloud_enabled`, `ble_enabled`, `discoverable`) across all reachable active Shellys (supports `dry_run`). |
