@@ -59,6 +59,10 @@ const SG_TRANSLATIONS = {
     badge_online: "Online",
     badge_offline: "Offline",
     badge_reset: "Factory Reset!",
+    err_offline_friendly: "Offline — not reachable; no connection, check logs ↗",
+    err_timeout_friendly: "Offline — connection timed out, check logs ↗",
+    err_auth_friendly: "Auth error — check credentials & logs ↗",
+    err_generic_friendly: "Connection issue — check logs ↗",
     badge_faulty: "Faulty",
     badge_replaced: "Replaced",
     badge_backup_yes: "Yes · {ts}",
@@ -329,6 +333,10 @@ const SG_TRANSLATIONS = {
     badge_online: "Online",
     badge_offline: "Offline",
     badge_reset: "Modo Fábrica!",
+    err_offline_friendly: "Offline — sem ligação; inacessível, ver logs ↗",
+    err_timeout_friendly: "Offline — tempo limite excedido, ver logs ↗",
+    err_auth_friendly: "Erro de autenticação — verificar credenciais e logs ↗",
+    err_generic_friendly: "Erro de ligação — ver logs ↗",
     badge_faulty: "Avariado",
     badge_replaced: "Substituído",
     badge_backup_yes: "Sim · {ts}",
@@ -1324,6 +1332,14 @@ class ShellyGuardPanel extends HTMLElement {
         .cmp-table tr.cmp-diff td.cmp-left { color: var(--error-color, #ef9a9a); }
         .cmp-table tr.cmp-diff td.cmp-right { color: var(--success-color, #81c784); }
 
+        .err-link {
+          color: var(--error-color, #f44336);
+          cursor: pointer;
+          margin-top: 2px;
+          font-weight: 500;
+          display: inline-block;
+        }
+        .err-link:hover { text-decoration: underline; }
         .toast {
           position: fixed; bottom: 20px; right: 20px; z-index: 1100;
           padding: 10px 16px; border-radius: 10px; font-size: 0.86rem; font-weight: 500;
@@ -1746,6 +1762,17 @@ class ShellyGuardPanel extends HTMLElement {
           : this._t("btn_up_to_date");
         const chkBusy = Boolean(this._busy[chkKey]);
 
+        const friendlyErr = (() => {
+          if (!(d.error && d.lifecycle === "active")) return "";
+          const raw = String(d.error);
+          let key = "err_generic_friendly";
+          if (/401|403|unauthor/i.test(raw)) key = "err_auth_friendly";
+          else if (/timeout|timed out/i.test(raw)) key = "err_timeout_friendly";
+          else if (!d.online || /connection|unreachable|refused|max retries|name or service/i.test(raw))
+            key = "err_offline_friendly";
+          return `<div class="err-link" data-act="logs" data-mac="${this._esc(d.mac)}" title="${this._esc(raw)}">${this._esc(this._t(key))}</div>`;
+        })();
+
         return `
           <tr class="${rowCls}">
             <td style="width:28px;padding-right:4px">
@@ -1761,7 +1788,7 @@ class ShellyGuardPanel extends HTMLElement {
                 ${d.area ? `${this._esc(d.area)} · ` : ""}
                 ${addr ? `<a href="http://${this._esc(addr)}" target="_blank" rel="noopener">${this._esc(addr)}</a>` : ""}
                 ${d.model ? ` · ${this._esc(d.model)}` : ""}
-                ${d.error && d.lifecycle === "active" ? `<div style="color:var(--error-color,#f44336)">${this._esc(d.error)}</div>` : ""}
+                ${friendlyErr}
               </div>
               ${rmaInfo}
             </td>
@@ -1836,6 +1863,16 @@ class ShellyGuardPanel extends HTMLElement {
       el.addEventListener("click", (e) => {
         e.stopPropagation();
         this._openCompareModal(el.dataset.mac, "latest.json", "__live__");
+      });
+    });
+
+    tableEl.querySelectorAll("[data-act='logs']").forEach((el) => {
+      el.addEventListener("click", () => {
+        this._openMetaModal(el.dataset.mac, false);
+        requestAnimationFrame(() => {
+          const logsEl = this.shadowRoot?.getElementById("m-sec-logs");
+          if (logsEl) logsEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
       });
     });
 
@@ -2209,7 +2246,7 @@ class ShellyGuardPanel extends HTMLElement {
           </div>
           ${restoreBoxHtml}
 
-          <div class="modal-section">
+          <div class="modal-section" id="m-sec-logs">
             <div class="sec-title">${this._esc(this._t("sec_logs"))}</div>
             ${
               Array.isArray(d.events) && d.events.length
