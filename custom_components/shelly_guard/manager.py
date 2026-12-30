@@ -170,9 +170,14 @@ class ShellyGuardManager:
 
         if not cfg_changed and not fw_changed:
             pruned = await self.hass.async_add_executor_job(core.dedupe_auto_snapshots, self.backup_dir, mac)
+            eff_bk = (
+                await self.hass.async_add_executor_job(core.read_backup, self.backup_dir, mac)
+                if pruned
+                else backup
+            ) or backup
             bcount = await self.hass.async_add_executor_job(core.count_backups, self.backup_dir, mac)
-            kept_ts = (backup or {}).get("saved_at") or ""
-            kept_dg = ((backup or {}).get("digest") or "")[:8]
+            kept_ts = (eff_bk or {}).get("saved_at") or ""
+            kept_dg = ((eff_bk or {}).get("digest") or "")[:8]
             extra = f"; removed {pruned} duplicate(s)" if pruned else ""
             self._log_device_event(
                 mac,
@@ -183,7 +188,7 @@ class ShellyGuardManager:
             return {
                 "saved": False,
                 "changed": False,
-                "effective_backup": backup,
+                "effective_backup": eff_bk,
                 "bcount": bcount,
                 "config_changed": False,
                 "diff_count": 0,

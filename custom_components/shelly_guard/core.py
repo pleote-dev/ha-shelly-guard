@@ -135,8 +135,15 @@ def wifi_scan(
     return box.get("res"), box.get("err")
 
 
+def config_digest(payload: dict[str, Any] | None) -> str:
+    """Stable SHA-256 short digest computed solely from configurable fields (ignores volatile time/unixtime/fw)."""
+    flat = flatten_configurable_fields(payload)
+    body = json.dumps(flat, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+
 def _snapshot_meta(path: str) -> tuple[str, str, str, str]:
-    """Read (short_fw, trigger, digest, saved_at) from an existing snapshot file."""
+    """Read (short_fw, trigger, config_digest, saved_at) from an existing snapshot file."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -145,7 +152,7 @@ def _snapshot_meta(path: str) -> tuple[str, str, str, str]:
         return (
             short_fw(data.get("fw")),
             trig,
-            str(data.get("digest") or ""),
+            config_digest(data),
             str(data.get("saved_at") or ""),
         )
     except Exception:
@@ -153,7 +160,10 @@ def _snapshot_meta(path: str) -> tuple[str, str, str, str]:
 
 
 def dedupe_auto_snapshots(backup_dir: str, mac: str) -> int:
-    """Keep only the oldest automatic snapshot per (firmware_version, digest); never delete manual backups."""
+    """Keep only the oldest automatic snapshot per (firmware_version, configurable-fields digest).
+    Never deletes manual backups. Also aligns latest.json with the oldest matching snapshot
+    so the UI reflects the true original timestamp of the current configuration.
+    """
     d = os.path.join(backup_dir, mac)
     if not os.path.isdir(d):
         return 0
@@ -161,7 +171,7 @@ def dedupe_auto_snapshots(backup_dir: str, mac: str) -> int:
         snaps = sorted(x for x in os.listdir(d) if x[:2] == "20" and x.endswith(".json"))
     except Exception:
         return 0
-    seen: set[tuple[str, str]] = set()
+    oldest_by_key: dict[tuple[str, str], str] = {}
     removed = 0
     for fn in snaps:
         full = os.path.join(d, fn)
@@ -169,14 +179,32 @@ def dedupe_auto_snapshots(backup_dir: str, mac: str) -> int:
         if strig == "manual":
             continue
         key = (sfw, sdig)
-        if key in seen:
+        if key in oldest_by_key:
             try:
                 os.remove(full)
                 removed += 1
             except OSError:
                 pass
         else:
-            seen.add(key)
+            oldest_by_key[key] = fn
+
+    # Ensure latest.json reflects the oldest matching automatic snapshot timestamp if identical
+    latest = os.path.join(d, "latest.json")
+    if os.path.exists(latest):
+        lfw, ltrig, ldig, lts = _snapshot_meta(latest)
+        if ltrig != "manual" and (lfw, ldig) in oldest_by_key:
+            oldest_fn = oldest_by_key[(lfw, ldig)]
+            try:
+                with open(os.path.join(d, oldest_fn), encoding="utf-8") as f:
+                    oldest_data = json.load(f)
+                oldest_data["digest"] = ldig
+                if oldest_data.get("saved_at") != lts or oldest_data.get("digest") != ldig:
+                    tmp = f"{latest}.{os.getpid()}.{time.time_ns()}.tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(oldest_data, f, indent=1, sort_keys=True)
+                    os.replace(tmp, latest)
+            except Exception:
+                pass
     return removed
 
 
@@ -188,15 +216,14 @@ def write_backup(
     manual: bool = False,
 ) -> bool:
     """Write latest.json and manage snapshots:
-    - Automatic backups keep only the oldest snapshot when (firmware_version, config) is unchanged,
+    - Automatic backups keep only the oldest snapshot when (firmware_version, configurable-fields) is unchanged,
       and at most 1 automatic snapshot per firmware version (preserving previous firmware versions
       and all manual snapshots).
     - Manual backups always create a dedicated dated snapshot.
     """
     d = os.path.join(backup_dir, mac)
     os.makedirs(d, exist_ok=True)
-    body = json.dumps(payload["config"], sort_keys=True)
-    digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+    digest = config_digest(payload)
     fw_ver = short_fw(payload.get("fw"))
     trigger = "manual" if manual else "auto"
 
@@ -207,7 +234,7 @@ def write_backup(
         try:
             with open(latest, encoding="utf-8") as f:
                 old_data = json.load(f)
-                old_digest = old_data.get("digest")
+                old_digest = config_digest(old_data)
                 old_fw = short_fw(old_data.get("fw"))
         except Exception:
             pass
